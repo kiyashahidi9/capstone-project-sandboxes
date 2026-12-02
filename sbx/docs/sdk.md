@@ -1,29 +1,15 @@
-# Use the penguinbox Python SDK
+# The penguinbox Python SDK (for agents you hand us)
 
-For agents where you write the tools yourself. Your tool functions call the SDK, so commands and files run in the sandbox instead of on your machine.
+When you hand us your agent (see [agent_contract.md](agent_contract.md)), its tools call this SDK so their commands and files run in the sandbox, not on the server.
 
-**Before you start:** the server is set up and the tunnel is open (README steps 1–2).
-
-## Setup
-
-The SDK is one file, [sdk/sandbox.py](../sdk/sandbox.py). Until it's a pip package, run your code from `sbx/` or point Python at it:
-
-```bash
-export PYTHONPATH=/path/to/repo/sbx
-```
-
-Importing it loads `.env` from the repo root, so `SANDBOX_ADMIN_KEY` is available. It talks to `localhost:8000` (the tunnel) unless you set `SANDBOX_API`.
+The SDK is one file, [sdk/sandbox.py](../sdk/sandbox.py). On the server it's already set up: the runner gives your agent `SANDBOX_ID`, `SANDBOX_API` and a token for this turn.
 
 ## Connect
 
 ```python
-import os
 from sdk.sandbox import Sandbox
 
-key = os.environ["SANDBOX_ADMIN_KEY"]
-
-sandbox = Sandbox.create(token=key)          # a new sandbox; save sandbox.id
-sandbox = Sandbox("sbx_3f9a...", token=key)  # or reconnect to one you made earlier
+sandbox = Sandbox.from_env()   # the sandbox this turn is for
 ```
 
 ## Use it in your agent's tools
@@ -41,28 +27,11 @@ def run_command(cmd: str) -> str:
 | `exec(cmd, background=True)` | Starts a long-running command and returns its `pid`. Output goes to `/tmp/bg-<pid>.log` |
 | `read_file(path)` | Returns a text file's contents (absolute path) |
 | `write_file(path, content)` | Writes a text file, creating folders as needed |
-| `record_turn_event(kind, text="")` | Reports your agent's turn (below) |
-| `pause()` / `resume()` | Pauses or resumes now. Usually not needed, it happens automatically |
-| `destroy()` | Deletes the sandbox and its files |
 
-## Report turns
-
-So the sandbox never pauses in the middle of a run, and pauses soon after it ends:
-
-```python
-sandbox.record_turn_event("turn_started")
-try:
-    run_my_agent(task)
-finally:
-    sandbox.record_turn_event("turn_finished")
-```
-
-If your agent stops to wait for a person, call `sandbox.record_turn_event("question", "Waiting for approval")`. Without turn events, the sandbox still works: it pauses after ~30 s with no calls.
+Your agent's token only allows these calls, and only for its own sandbox. The runner tracks your agent's turns itself, so pausing needs nothing from you.
 
 ## Errors
 
 - A command that fails does **not** raise. Check `exit_code`.
-- The API saying no raises `SandboxError`, with `.status` and `.detail`. For example `404 Sandbox not found`, or `409` for the wrong state.
-- No connection (tunnel closed) raises `httpx.ConnectError`.
-
-A paused sandbox doesn't raise anything: `exec`, `read_file` and `write_file` resume it first, so the call just takes a few seconds longer.
+- The API saying no raises `SandboxError`, with `.status` and `.detail`. For example `404` for a missing file.
+- A paused sandbox doesn't raise anything: these calls resume it first, so they just take a few seconds longer.

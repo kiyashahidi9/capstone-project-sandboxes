@@ -13,8 +13,7 @@ The client is **Claude Code**, a real harness developers use. Nothing to build; 
 
 **What it doesn't test**
 - Public access (static IP + Caddy): not built yet
-- Codex or other MCP clients
-- A team's pipeline agent (OpenAI Agents SDK, Claude Agent SDK, …)
+- Clients other than Claude Code
 - Runner agents (covered by [acceptance_agent.md](sbx/tests/acceptance_agent.md))
 
 ---

@@ -5,7 +5,7 @@ Sandboxes for long-running AI agents, hosted in your own Google Cloud project. W
 **What you get**
 - **An installer** ([install.sh](sbx/scripts/install.sh)) that sets up one server (a VM) in your Google Cloud project. Nothing is sent to us.
 - **An API** on that server that creates, pauses and resumes sandboxes. Each sandbox is a small Linux VM.
-- **Ways to plug in your agent:** an MCP server, a Python SDK, or our runner for agents you hand over.
+- **Ways to plug in your agent:** an MCP server for Claude Code, or our runner for agents you hand over.
 
 **Good fit if your agent:**
 1. runs code or tools, not just API calls,
@@ -19,11 +19,9 @@ Coding agents fit best; data analysis agents fit too.
 | Your agent | How it connects | Status | Guide |
 |---|---|---|---|
 | **Claude Code** | MCP server | New, being tested | [docs/mcp.md](sbx/docs/mcp.md) |
-| **Codex CLI or another MCP client** | MCP server | Untested | [docs/mcp.md](sbx/docs/mcp.md) |
-| **Your own pipeline agent** (OpenAI Agents SDK, LangGraph, Claude Agent SDK, a custom loop) | MCP server, or call our Python SDK from your tools | Untested | [docs/mcp.md](sbx/docs/mcp.md), [docs/sdk.md](sbx/docs/sdk.md) |
-| **Hand us your agent** to run on the server | Runner + agent contract | Works | [docs/agent_contract.md](sbx/docs/agent_contract.md) |
+| **Hand us your agent** to run on the server | Runner + agent contract | Works | [docs/agent_contract.md](sbx/docs/agent_contract.md), [docs/sdk.md](sbx/docs/sdk.md) |
 
-With MCP or the SDK, your agent keeps running where it is now; only its commands and files go to the sandbox. Full HTTP API reference: `http://localhost:8000/docs` (with the tunnel from step 2 open).
+With MCP, Claude Code keeps running on your machine; only its commands and files go to the sandbox. Full HTTP API reference: `http://localhost:8000/docs` (with the tunnel from step 2 open).
 
 Handing us your agent? Its model keys go in `secrets.env` ([how](sbx/docs/agent_contract.md#your-keys)), and its tools must call our SDK: a plain `subprocess` runs on the server, not in the sandbox.
 

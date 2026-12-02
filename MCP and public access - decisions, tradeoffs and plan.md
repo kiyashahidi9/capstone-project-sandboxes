@@ -11,7 +11,7 @@
 | Decision | Why |
 |---|---|
 | The SDK is the product; MCP is a thin wrapper over it | [sdk/sandbox.py](sbx/sdk/sandbox.py) already does create / exec / files. MCP lets harnesses use it without importing it |
-| Mini MCP = **local stdio** server on the dev's machine | No hosted endpoint, no OAuth, works with Claude Code and Codex today |
+| Mini MCP = **local stdio** server on the dev's machine | No hosted endpoint, no OAuth, works with Claude Code today. Scope: Claude Code only |
 | Keep the runner + agent contract | Already built, and it's our best demo of exact pausing. Not extending it further |
 | Stay on **GCP only** | Team feedback. Keeps BYOC: everything runs in the client's own GCP project |
 | Go public later with **static IP + Caddy on the VM** | Simplest GCP-only HTTPS. The load balancer + managed cert + Cloud Armor is the "production" next step |
@@ -33,7 +33,7 @@
 
 ### Tradeoffs
 - ➕ **Claude Code gets turn-based pauses (1b).** With hooks, we know when a turn starts, when it waits on you and when it ends, like with the runner.
-- ➖ **Other MCP clients have no turn visibility.** Without hooks we only see tool calls, so pauses fall back to idle time (no open tool call + quiet VM). That's less deterministic: a model thinking for a while can get paused.
+- ➖ **Without hooks, no turn visibility.** We only see tool calls, so pauses fall back to idle time (no open tool call + quiet VM). That's less deterministic: a model thinking for a while can get paused.
 - ➕ **A wrong pause costs speed, not correctness.** Exec and file calls already resume a paused sandbox, so an early pause only makes the next call slower. Background processes are frozen and restored intact. Only outside network connections (long downloads, websockets) may drop.
 - ➖ **A crash leaves a turn open.** If Claude Code is killed mid-turn, `Stop` never fires. We'll need a stale-turn timeout (see Later).
 - ➖ **The stdio server runs where the agent runs.** Laptop off means that agent stops (the sandbox persists on the VM). Phones can't use stdio MCP.
