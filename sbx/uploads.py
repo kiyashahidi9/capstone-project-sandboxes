@@ -8,7 +8,7 @@ Before a resume starts the VM, stop_upload() stops the copy and waits until no f
 read. The resumed VM writes to rootfs.ext4, so a copy that kept reading would save a disk that
 no longer matches mem. A stopped copy never gets `complete`.
 
-Both are called with the sandbox's lock held (api/helpers.py), so a resume can never slip in
+Both are called with the sandbox's lock held (api/lifecycle.py), so a resume can never slip in
 between a pause and the start of its upload. With SNAPSHOT_BUCKET unset (a dev host), both do nothing.
 
 When a paused sandbox's local snapshot is gone, restore_from_bucket() downloads the newest folder
@@ -67,7 +67,7 @@ _jobs_lock = threading.Lock()
 
 
 # ---------------------------------------------------------------------------
-# Called by the API (api/helpers.py), with the sandbox's lock held
+# Called by the API (api/lifecycle.py), with the sandbox's lock held
 # ---------------------------------------------------------------------------
 
 def start_upload(sandbox_id: str) -> None:

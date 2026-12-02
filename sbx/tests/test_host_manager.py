@@ -141,8 +141,8 @@ def test_destroy_a_paused_sandbox():
     finally:
         destroy_sandbox(sbx.id)
     assert firecracker_pids(sbx.id) == ""
-    assert not os.path.exists(host_manager.cgroup_dir(sbx.id))
-    assert host_manager.find_slot(sbx.id) is None
+    assert not os.path.exists(host_manager.paths.cgroup_dir(sbx.id))
+    assert host_manager.slots.find_slot(sbx.id) is None
     assert not os.path.exists(host_manager.sandbox_dir(sbx.id))
 
 
@@ -156,17 +156,17 @@ def test_nothing_is_left_behind():
     leftover_processes = subprocess.run(["pgrep", "firecracker"], capture_output=True, text=True).stdout
 
     assert namespaces.strip() == ""
-    cgroup_root = host_manager.CGROUP_ROOT
+    cgroup_root = host_manager.config.CGROUP_ROOT
     leftover_cgroups = [
         name for name in os.listdir(cgroup_root)
         if os.path.isdir(f"{cgroup_root}/{name}")
     ]
 
     leftover_files = [
-        name for name in os.listdir(host_manager.SANDBOXES_ROOT)
+        name for name in os.listdir(host_manager.config.SANDBOXES_ROOT)
         if not name.startswith("state.db")              # the database (and its -wal/-shm files) stays
     ]
     assert leftover_files == []
-    assert host_manager.slot_holders() == []              # every slot was released
+    assert host_manager.slots.slot_holders() == []              # every slot was released
     assert leftover_cgroups == []
     assert leftover_processes.strip() == ""

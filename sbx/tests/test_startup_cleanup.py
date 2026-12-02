@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 import host_manager
 import uploads
-from api import db, helpers
+from api import db, lifecycle, recovery
 from api.main import app
 from api.models import SandboxState, UploadStatus
 
@@ -50,7 +50,7 @@ def host(monkeypatch):
     monkeypatch.setattr(host_manager, "check_snapshot_files", lambda sandbox_id: None)
     monkeypatch.setattr(host_manager, "kill_firecracker", lambda sandbox_id: fake.vm_up.discard(sandbox_id))
     monkeypatch.setattr(host_manager, "destroy_sandbox", destroy_sandbox)
-    monkeypatch.setattr(helpers, "try_unfreeze", lambda sandbox_id: None)
+    monkeypatch.setattr(lifecycle, "try_unfreeze", lambda sandbox_id: None)
     return fake
 
 
@@ -78,7 +78,7 @@ def state_of(sandbox_id=RUNNING_ID):
 def test_a_running_sandbox_with_its_vm_up_is_kept(host):
     make_sandbox(host, SandboxState.RUNNING, vm_up=True)
 
-    helpers.clean_up_after_restart()
+    recovery.clean_up_after_restart()
 
     assert state_of() == SandboxState.RUNNING
     assert host.destroyed == []
@@ -89,7 +89,7 @@ def test_a_running_sandbox_whose_vm_died_is_destroyed_and_logged_even_with_an_ol
     make_sandbox(host, SandboxState.RUNNING, vm_up=False, snapshot_ok=True)
 
     with caplog.at_level(logging.WARNING):
-        helpers.clean_up_after_restart()
+        recovery.clean_up_after_restart()
 
     assert state_of() == SandboxState.DESTROYED
     assert f"lost sandbox {RUNNING_ID}" in caplog.text
@@ -108,7 +108,7 @@ def test_startup_uploads_a_paused_sandbox_again_unless_its_upload_finished(host,
         db.set_upload_status(RUNNING_ID, status)
     db.set_upload_status(OTHER_ID, UploadStatus.DONE)
 
-    helpers.restart_unfinished_uploads()
+    recovery.restart_unfinished_uploads()
 
     assert started == [RUNNING_ID]
 
@@ -128,7 +128,7 @@ def test_server_start_restarts_unfinished_uploads(host, monkeypatch):
 def test_a_running_sandbox_whose_vm_died_is_destroyed(host):
     make_sandbox(host, SandboxState.RUNNING, vm_up=False)
 
-    helpers.clean_up_after_restart()
+    recovery.clean_up_after_restart()
 
     assert state_of() == SandboxState.DESTROYED
     assert host.destroyed == [RUNNING_ID]
@@ -139,7 +139,7 @@ def test_a_sandbox_stuck_starting_is_destroyed(host, vm_up):
     """A crash cut off the create, so nobody was ever given this sandbox's ID."""
     make_sandbox(host, SandboxState.STARTING, vm_up=vm_up)
 
-    helpers.clean_up_after_restart()
+    recovery.clean_up_after_restart()
 
     assert state_of() == SandboxState.DESTROYED
     assert host.destroyed == [RUNNING_ID]
@@ -149,7 +149,7 @@ def test_a_paused_sandbox_with_a_full_snapshot_is_kept(host):
     """A paused sandbox has no VM on purpose; destroying it would throw away the user's work."""
     make_sandbox(host, SandboxState.PAUSED, vm_up=False, snapshot_ok=True)
 
-    helpers.clean_up_after_restart()
+    recovery.clean_up_after_restart()
 
     assert state_of() == SandboxState.PAUSED
     assert host.destroyed == []
@@ -160,7 +160,7 @@ def test_a_paused_sandbox_with_no_local_snapshot_is_kept_if_the_bucket_has_a_cop
     monkeypatch.setattr(uploads, "has_complete_copy", lambda sandbox_id: True)
     make_sandbox(host, SandboxState.PAUSED, vm_up=False, snapshot_ok=False)
 
-    helpers.clean_up_after_restart()
+    recovery.clean_up_after_restart()
 
     assert state_of() == SandboxState.PAUSED
     assert host.destroyed == []
@@ -174,7 +174,7 @@ def test_a_paused_sandbox_is_kept_if_the_bucket_cannot_be_checked(host, monkeypa
     monkeypatch.setattr(uploads, "has_complete_copy", unreachable)
     make_sandbox(host, SandboxState.PAUSED, vm_up=False, snapshot_ok=False)
 
-    helpers.clean_up_after_restart()
+    recovery.clean_up_after_restart()
 
     assert state_of() == SandboxState.PAUSED
 
@@ -183,7 +183,7 @@ def test_a_paused_sandbox_whose_snapshot_is_missing_is_destroyed(host):
     """It can never be resumed, so keeping it would only hold a slot and fail every resume."""
     make_sandbox(host, SandboxState.PAUSED, vm_up=False, snapshot_ok=False)
 
-    helpers.clean_up_after_restart()
+    recovery.clean_up_after_restart()
 
     assert state_of() == SandboxState.DESTROYED
     assert host.destroyed == [RUNNING_ID]
@@ -196,7 +196,7 @@ def test_a_paused_sandbox_whose_snapshot_is_missing_is_destroyed(host):
 def test_a_sandbox_on_the_host_with_no_row_is_destroyed(host):
     host.on_host.add(ORPHAN_ID)
 
-    helpers.clean_up_after_restart()
+    recovery.clean_up_after_restart()
 
     assert host.destroyed == [ORPHAN_ID]
 
@@ -204,7 +204,7 @@ def test_a_sandbox_on_the_host_with_no_row_is_destroyed(host):
 def test_a_destroyed_row_whose_files_are_still_on_the_host_is_cleaned_up(host):
     make_sandbox(host, SandboxState.DESTROYED)
 
-    helpers.clean_up_after_restart()
+    recovery.clean_up_after_restart()
 
     assert host.destroyed == [RUNNING_ID]
     assert state_of() == SandboxState.DESTROYED
@@ -215,7 +215,7 @@ def test_each_leftover_is_destroyed_once(host):
     make_sandbox(host, SandboxState.RUNNING, vm_up=False)
     host.on_host.add(ORPHAN_ID)
 
-    helpers.clean_up_after_restart()
+    recovery.clean_up_after_restart()
 
     assert sorted(host.destroyed) == [RUNNING_ID, ORPHAN_ID]
 
@@ -230,7 +230,7 @@ def test_one_failed_destroy_does_not_stop_the_others(host):
     make_sandbox(host, SandboxState.RUNNING, sandbox_id=OTHER_ID, vm_up=False)
     host.broken.add(RUNNING_ID)
 
-    helpers.clean_up_after_restart()
+    recovery.clean_up_after_restart()
 
     assert host.destroyed == [OTHER_ID]
     assert state_of(OTHER_ID) == SandboxState.DESTROYED
@@ -260,7 +260,7 @@ def test_server_start_destroys_a_sandbox_whose_vm_died(host):
 
 def test_unit_tests_never_point_at_the_real_sandbox_folder():
     """Guards conftest.py: with the real /var/sbx, sudo pytest on the host would destroy real sandboxes."""
-    assert host_manager.SANDBOXES_ROOT != "/var/sbx"
+    assert host_manager.config.SANDBOXES_ROOT != "/var/sbx"
 
 
 # ---------------------------------------------------------------------------
@@ -286,12 +286,12 @@ def fake_clock(monkeypatch):
 
 def test_a_sandbox_paused_longer_than_the_limit_is_deleted(host, fake_clock, monkeypatch):
     """Checks only paused sandboxes past the limit go, and running ones are never touched."""
-    monkeypatch.setenv(helpers.DELETE_AFTER_ENV, str(LIMIT_DAYS))
+    monkeypatch.setenv(recovery.DELETE_AFTER_ENV, str(LIMIT_DAYS))
     paused_days_ago(host, RUNNING_ID, LIMIT_DAYS + 1)
     paused_days_ago(host, OTHER_ID, LIMIT_DAYS - 1)
     make_sandbox(host, SandboxState.RUNNING, sandbox_id=ORPHAN_ID, vm_up=True)
 
-    helpers.delete_forgotten_sandboxes()
+    recovery.delete_forgotten_sandboxes()
 
     assert state_of(RUNNING_ID) == SandboxState.DESTROYED
     assert state_of(OTHER_ID) == SandboxState.PAUSED
@@ -301,10 +301,10 @@ def test_a_sandbox_paused_longer_than_the_limit_is_deleted(host, fake_clock, mon
 @pytest.mark.parametrize("setting", ["", "thirty", "0", "-3"])
 def test_nothing_is_deleted_when_the_setting_is_blank_or_invalid(host, fake_clock, monkeypatch, setting):
     """Checks the default (blank) and a typo both delete nothing."""
-    monkeypatch.setenv(helpers.DELETE_AFTER_ENV, setting)
+    monkeypatch.setenv(recovery.DELETE_AFTER_ENV, setting)
     paused_days_ago(host, RUNNING_ID, 10_000)
 
-    helpers.delete_forgotten_sandboxes()
+    recovery.delete_forgotten_sandboxes()
 
     assert state_of(RUNNING_ID) == SandboxState.PAUSED
 
@@ -318,8 +318,8 @@ def test_the_cleanup_loop_runs_until_the_server_stops(monkeypatch):
         passes.append(1)
         stop.set()
 
-    monkeypatch.setattr(helpers, "delete_forgotten_sandboxes", one_pass)
+    monkeypatch.setattr(recovery, "delete_forgotten_sandboxes", one_pass)
 
-    helpers.run_cleanup_until_stopped(stop)
+    recovery.run_cleanup_until_stopped(stop)
 
     assert passes == [1]
