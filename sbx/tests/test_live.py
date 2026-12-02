@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import host_manager
 from api import db
-from api.models import EventType, SandboxState
+from api.models import EventType, SandboxState, TurnState
 from control.live import SampleMemory, judge_live, judge_sandbox
 from control.types import Activity, Decision, VmState
 
@@ -100,3 +100,46 @@ def test_a_destroyed_sandbox_is_skipped(tmp_path, monkeypatch):
     db.set_state(ID, SandboxState.DESTROYED)
 
     assert judge_live(SampleMemory(), datetime.now(UTC)) == []
+
+
+QUIET_SECONDS = 40        # longer than the policy's 30-second quiet period
+SAMPLE_EVERY_SECONDS = 5  # the heartbeat's sample interval
+
+
+def judge_after_quiet_stretch(sandbox_id: str):
+    """Judges a sandbox again and again over a quiet stretch, and gives back the last judgement."""
+    memory = SampleMemory()
+    start = datetime.now(UTC)
+    found = None
+    for offset in range(0, QUIET_SECONDS + 1, SAMPLE_EVERY_SECONDS):
+        found = judge_sandbox(memory, sandbox_id, start + timedelta(seconds=offset))
+    return found
+
+
+def test_a_quiet_sandbox_with_no_turn_events_and_no_runner_turn_pauses(tmp_path, monkeypatch):
+    """An MCP sandbox only gets tool events; once no turn runs and the VM is quiet, it pauses."""
+    temp_db(tmp_path, monkeypatch)
+    monkeypatch.setattr(host_manager, "read_cpu_usage_usec", lambda sandbox_id: 1_000_000)
+    db.insert_sandbox(ID)
+    db.set_state(ID, SandboxState.RUNNING)
+
+    found = judge_after_quiet_stretch(ID)
+
+    assert found is not None
+    assert found.activity is Activity.IDLE
+    assert found.decision is Decision.PAUSE
+
+
+def test_a_runner_turn_with_no_events_in_the_window_does_not_pause(tmp_path, monkeypatch):
+    """A long runner turn whose events fell out of the window stays unknown, so it is never paused."""
+    temp_db(tmp_path, monkeypatch)
+    monkeypatch.setattr(host_manager, "read_cpu_usage_usec", lambda sandbox_id: 1_000_000)
+    db.insert_sandbox(ID)
+    db.set_state(ID, SandboxState.RUNNING)
+    db.set_turn_state(ID, TurnState.WORKING)
+
+    found = judge_after_quiet_stretch(ID)
+
+    assert found is not None
+    assert found.activity is Activity.UNKNOWN
+    assert found.decision is Decision.KEEP_RUNNING

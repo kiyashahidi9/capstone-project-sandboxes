@@ -474,6 +474,53 @@ def test_exec_turns_a_dead_guest_into_bad_gateway(client, monkeypatch):
     assert response.json() == {"detail": "Guest agent failed"}
 
 
+
+def tool_events(sandbox_id: str) -> list:
+    """Gives back the sandbox's tool_started and tool_completed events, oldest first."""
+    kinds = (EventType.TOOL_STARTED, EventType.TOOL_COMPLETED)
+    return [event for event in db.list_events(sandbox_id) if event.type in kinds]
+
+
+def test_exec_records_the_command_as_an_open_then_closed_tool_call(client, monkeypatch):
+    """While a command runs, the log shows an open tool call, so the sandbox isn't paused under it."""
+    sandbox_id = make_running_sandbox(client, monkeypatch)
+    monkeypatch.setattr(host_manager, "exec", scripted_exec([], {
+        "exit_code": 0, "stdout": "", "stderr": "", "timed_out": False,
+    }))
+
+    client.post(f"/sandboxes/{sandbox_id}/exec", json={"cmd": "sleep 60"})
+
+    started, completed = tool_events(sandbox_id)
+    assert started.type == EventType.TOOL_STARTED
+    assert started.data["name"] == "exec"
+    assert started.data["arguments"] == {"cmd": "sleep 60"}
+    assert completed.type == EventType.TOOL_COMPLETED
+    assert completed.data["tool_call_id"] == started.data["tool_call_id"]
+
+
+def test_exec_closes_its_tool_call_when_the_guest_fails(client, monkeypatch):
+    """A failed command still closes its tool call, so the sandbox doesn't look busy forever."""
+    sandbox_id = make_running_sandbox(client, monkeypatch)
+
+    def down(*args, **kwargs):
+        raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(host_manager, "exec", down)
+    client.post(f"/sandboxes/{sandbox_id}/exec", json={"cmd": "true"})
+
+    kinds = [event.type for event in tool_events(sandbox_id)]
+    assert kinds == [EventType.TOOL_STARTED, EventType.TOOL_COMPLETED]
+
+
+def test_a_background_exec_records_no_tool_call(client, monkeypatch):
+    """A background command returns at once, so there is no call to keep open."""
+    sandbox_id = make_running_sandbox(client, monkeypatch)
+    monkeypatch.setattr(host_manager, "exec", scripted_exec([], {"pid": 481}))
+
+    client.post(f"/sandboxes/{sandbox_id}/exec", json={"cmd": "npm start", "background": True})
+
+    assert tool_events(sandbox_id) == []
+
 class MemoryFiles:
     """A stand-in for the files inside one sandbox."""
 
@@ -997,3 +1044,56 @@ def test_the_server_refuses_to_start_without_an_admin_key(tmp_path, monkeypatch)
     with pytest.raises(RuntimeError, match="SANDBOX_ADMIN_KEY"):
         with TestClient(app):
             pass
+
+
+# ---------------------------------------------------------------------------
+# Turn events from agents outside the host (Claude Code hooks)
+# ---------------------------------------------------------------------------
+
+def test_a_turn_event_is_saved_to_the_log(client, monkeypatch):
+    """A hook's turn_started lands in the log, so the pause judge sees a turn running."""
+    sandbox_id = make_running_sandbox(client, monkeypatch)
+
+    response = client.post(f"/sandboxes/{sandbox_id}/events", json={"type": "turn_started"})
+
+    assert response.status_code == 201
+    saved = db.list_events(sandbox_id)[-1]
+    assert response.json() == {"seq": saved.seq}
+    assert saved.type == EventType.TURN_STARTED
+    assert saved.data == {}
+
+
+def test_a_question_event_keeps_its_text(client, monkeypatch):
+    sandbox_id = make_running_sandbox(client, monkeypatch)
+
+    client.post(f"/sandboxes/{sandbox_id}/events", json={"type": "question", "text": "Allow npm install?"})
+
+    saved = db.list_events(sandbox_id)[-1]
+    assert saved.type == EventType.QUESTION
+    assert saved.data == {"text": "Allow npm install?"}
+
+
+def test_only_turn_events_can_be_posted(client, monkeypatch):
+    """Other event types, like paused or user_message, belong to the API and the runner."""
+    sandbox_id = make_running_sandbox(client, monkeypatch)
+
+    response = client.post(f"/sandboxes/{sandbox_id}/events", json={"type": "paused"})
+
+    assert response.status_code == 422
+
+
+def test_a_turn_event_for_an_unknown_sandbox_is_not_found(client):
+    response = client.post("/sandboxes/unknown/events", json={"type": "turn_finished"})
+
+    assert response.status_code == 404
+
+
+def test_a_turn_event_is_refused_while_the_host_agent_runs_a_turn(client, monkeypatch):
+    """An outside turn_finished must not end the runner's turn early and let the sandbox pause."""
+    sandbox_id = make_running_sandbox(client, monkeypatch)
+    db.set_turn_state(sandbox_id, TurnState.WORKING)
+
+    response = client.post(f"/sandboxes/{sandbox_id}/events", json={"type": "turn_finished"})
+
+    assert response.status_code == 409
+    assert db.list_events(sandbox_id) == []

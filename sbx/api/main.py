@@ -26,6 +26,7 @@ from api.helpers import (
     run_cleanup_until_stopped,
     destroy,
     ensure_running,
+    refuse_during_host_turn,
     fetch_file,
     pause,
     recover_interrupted_changes,
@@ -33,11 +34,13 @@ from api.helpers import (
     require_turn,
     resume,
     run_command,
+    run_recorded_command,
     start_turn_in_background,
     store_file,
     text_from_body,
     to_background_response,
     to_execute_response,
+    turn_event_data,
 )
 from api.models import (
     CreateSandboxResponse,
@@ -52,6 +55,8 @@ from api.models import (
     SandboxInfo,
     SandboxListResponse,
     SandboxState,
+    TurnEventRequest,
+    TurnEventResponse,
 )
 from control.live import SampleMemory
 from control.heartbeat import run_until_stopped
@@ -180,10 +185,9 @@ def resume_sandbox(sandbox_id: str) -> SandboxInfo:
 def exec_command(sandbox_id: str, request: ExecuteRequest) -> ExecuteResponse | ExecuteBackgroundResponse:
     """Runs a shell command in the sandbox for the client, resuming it first if it's paused."""
     ensure_running(sandbox_id)
-    result = run_command(sandbox_id, request)
     if request.background:
-        return to_background_response(result)
-    return to_execute_response(result)
+        return to_background_response(run_command(sandbox_id, request))
+    return to_execute_response(run_recorded_command(sandbox_id, request))
 
 
 @app.get("/sandboxes/{sandbox_id}/files", response_class=PlainTextResponse, dependencies=[ADMIN_OR_TURN])
@@ -239,6 +243,19 @@ def send_message(sandbox_id: str, request: MessageRequest) -> MessageResponse:
 
     start_turn_in_background(sandbox_id)
     return MessageResponse(seq=seq)
+
+
+@app.post(
+    "/sandboxes/{sandbox_id}/events",
+    status_code=HTTP_CREATED,
+    response_model=TurnEventResponse,
+    dependencies=[ADMIN_ONLY],
+)
+def record_turn_event(sandbox_id: str, request: TurnEventRequest) -> TurnEventResponse:
+    """Saves a turn event from an agent outside the host, so the pause judge knows where its turn is."""
+    refuse_during_host_turn(sandbox_id)
+    seq = db.append_event(sandbox_id, EventType(request.type), turn_event_data(request))
+    return TurnEventResponse(seq=seq)
 
 
 @app.get("/sandboxes/{sandbox_id}/events", response_model=EventListResponse, dependencies=[ADMIN_ONLY])

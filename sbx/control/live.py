@@ -16,7 +16,7 @@ from pydantic import AwareDatetime
 import host_manager
 from api import db
 from api.models import EventType as StoredEvent
-from api.models import SandboxRow, SandboxState
+from api.models import SandboxRow, SandboxState, TurnState
 from control.classifier import classify
 from control.decider import decide
 from control.heartbeat import get_observation_window
@@ -150,10 +150,18 @@ def judge_sandbox(
     window = get_observation_window(load_events(sandbox_id), samples_for(memory, row, now, chosen), now, chosen)
     activity: Activity
     activity, _activity_reason = classify(window)
+    activity = idle_when_no_turn_runs(activity, row)
     decision: Decision
     reason: str
     decision, reason = decide(activity, window, chosen)
     return Judgement(sandbox_id, activity, decision, reason)
+
+
+def idle_when_no_turn_runs(activity: Activity, row: SandboxRow) -> Activity:
+    """Counts an unclear sandbox as idle when the runner isn't in a turn, so sandboxes used over MCP can pause."""
+    if activity is Activity.UNKNOWN and row.turn_state is TurnState.IDLE:
+        return Activity.IDLE
+    return activity
 
 
 def judge_live(

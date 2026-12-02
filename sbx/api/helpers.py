@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 import threading
 from contextlib import contextmanager
 from typing import Callable, Iterator
@@ -23,6 +24,8 @@ from api.models import (
     SandboxInfo,
     SandboxRow,
     SandboxState,
+    TurnEventRequest,
+    TurnState,
     UploadStatus,
 )
 
@@ -51,8 +54,12 @@ PAUSABLE_STATES = (SandboxState.RUNNING, SandboxState.PAUSING, SandboxState.RESU
 NOT_FOUND = "Sandbox not found"
 NOT_RUNNING = "Sandbox is not running"
 NOT_PAUSED = "Sandbox is not paused"
+HOST_TURN_RUNNING = "The agent on the host is in a turn"
 PAUSE_FAILED = "Sandbox failed to pause"
 RESUME_FAILED = "Sandbox failed to resume"
+
+EXEC_TOOL_NAME = "exec"            # how a command run through the API shows up as a tool call in the log
+EXEC_TOOL_CALL_PREFIX = "exec_"
 
 
 # ---------------------------------------------------------------------------
@@ -100,6 +107,19 @@ def require_turn(sandbox_id: str) -> None:
     if not db.claim_turn(sandbox_id):
         raise HTTPException(status_code=HTTP_CONFLICT, detail="A turn is already running")
 
+
+
+def refuse_during_host_turn(sandbox_id: str) -> None:
+    """Answers 409 while the agent on the host is in a turn (404 if there's no such sandbox)."""
+    if require_sandbox(sandbox_id).turn_state == TurnState.WORKING:
+        raise conflict(HOST_TURN_RUNNING)
+
+
+def turn_event_data(request: TurnEventRequest) -> dict:
+    """Gives the data saved with a turn event: the text when there is any, otherwise nothing."""
+    if request.text:
+        return {"text": request.text}
+    return {}
 
 # ---------------------------------------------------------------------------
 # Creating a sandbox
@@ -470,6 +490,31 @@ def run_command(sandbox_id: str, request: ExecuteRequest) -> dict:
         raise guest_error_to_http(error) from error
     except httpx.RequestError as error:
         raise HTTPException(status_code=HTTP_BAD_GATEWAY, detail="Guest agent failed") from error
+
+
+def run_recorded_command(sandbox_id: str, request: ExecuteRequest) -> dict:
+    """Runs a command while the sandbox's log shows it as an open tool call, so it isn't paused mid-command."""
+    tool_call_id = record_tool_started(sandbox_id, request.cmd)
+    try:
+        return run_command(sandbox_id, request)
+    finally:
+        record_tool_completed(sandbox_id, tool_call_id)
+
+
+def record_tool_started(sandbox_id: str, cmd: str) -> str:
+    """Writes a command to the sandbox's log as a tool call that has started, and gives back the call's id."""
+    tool_call_id = f"{EXEC_TOOL_CALL_PREFIX}{secrets.token_hex(8)}"
+    db.append_event(sandbox_id, EventType.TOOL_STARTED, {
+        "tool_call_id": tool_call_id,
+        "name": EXEC_TOOL_NAME,
+        "arguments": {"cmd": cmd},
+    })
+    return tool_call_id
+
+
+def record_tool_completed(sandbox_id: str, tool_call_id: str) -> None:
+    """Writes to the sandbox's log that a command's tool call has finished."""
+    db.append_event(sandbox_id, EventType.TOOL_COMPLETED, {"tool_call_id": tool_call_id})
 
 
 def to_execute_response(result: dict) -> ExecuteResponse:

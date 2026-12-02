@@ -270,13 +270,38 @@ example_key_exists() {
   vm_ssh "sudo test -f $AGENTS_DIR/$SECRETS_FILE"
 }
 
-# Asks for the example agent's OpenAI key and saves it as its root-only secrets.env on the VM.
-ask_example_key() {
+# Offers to save the example agent's OpenAI key; Enter skips it, since only the example agent's chat needs it.
+offer_example_key() {
   local openai_key
-  read -rsp "OpenAI API key for the example agent (typing is hidden): " openai_key
-  echo
-  [[ -n $openai_key ]] || die "the example agent needs an OpenAI key; to use another provider, install your own agent with --agent"
-  printf 'OPENAI_API_KEY=%s\n' "$openai_key" | vm_write_root_only "$AGENTS_DIR/$SECRETS_FILE"
+  openai_key=$(read_hidden "OpenAI API key for the example agent's chat (Enter to skip; MCP and the SDK don't need it): ")
+  if [[ -z $openai_key ]]; then warn_no_example_key; return; fi
+  save_example_key "$openai_key"
+}
+
+# Asks for the example agent's new OpenAI key for --update-secrets, where a blank answer is a mistake.
+replace_example_key() {
+  local openai_key
+  openai_key=$(read_hidden "New OpenAI API key for the example agent: ")
+  [[ -n $openai_key ]] || die "no key typed, so nothing changed"
+  save_example_key "$openai_key"
+}
+
+# Asks a question without showing what's typed, and gives back the answer.
+read_hidden() {
+  local answer
+  read -rsp "$1(typing is hidden) " answer
+  echo >&2
+  printf '%s' "$answer"
+}
+
+# Saves the example agent's OpenAI key as its root-only secrets.env on the VM.
+save_example_key() {
+  printf 'OPENAI_API_KEY=%s\n' "$1" | vm_write_root_only "$AGENTS_DIR/$SECRETS_FILE"
+}
+
+# Says what skipping the key means and how to add it later.
+warn_no_example_key() {
+  echo "    skipped: the example agent's terminal chat won't work until you add a key with: install.sh --update-secrets"
 }
 
 # Warns when the client's agent folder has no secrets.env, since its model calls are refused without one.
@@ -298,7 +323,7 @@ send_secrets() {
 # Replaces an agent's keys on the VM without reinstalling or restarting anything.
 update_secrets() {
   require_gcloud
-  if [[ -n $SECRETS_FROM ]]; then send_secrets "$SECRETS_FROM"; else ask_example_key; fi
+  if [[ -n $SECRETS_FROM ]]; then send_secrets "$SECRETS_FROM"; else replace_example_key; fi
   echo "Keys updated. The next model call uses them; nothing was restarted."
 }
 
@@ -422,7 +447,7 @@ main() {
   elif example_key_exists; then
     skip "the example agent's $SECRETS_FILE"
   else
-    ask_example_key
+    offer_example_key
   fi
 
   log "14. API service $SERVICE"

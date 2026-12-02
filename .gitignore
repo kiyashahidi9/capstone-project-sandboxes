@@ -1,10 +1,12 @@
-# Ignore everything at the top level except sbx, .githooks, .env.example, README.md, and this file
+# Ignore everything at the top level except sbx, .githooks, .env.example, README.md, the MCP docs, and this file
 /*
 !/sbx/
 !/.gitignore
 !/.githooks/
 !/.env.example
 !/README.md
+!/MCP and public access - decisions, tradeoffs and plan.md
+!/Mini MCP manual test - Claude Code and a pipeline agent use a sandbox.md
 
 # Local SQLite databases (e.g. dev-state.db built from sbx/db/seed.sql)
 *.db

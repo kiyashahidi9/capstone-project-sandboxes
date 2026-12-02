@@ -292,6 +292,26 @@ class Sandbox:
 
         return res.json()["seq"]
 
+    def record_turn_event(self, kind: str, text: str = "") -> int:
+        """Tells the API that an agent outside the host started a turn, asked a question, or finished.
+
+        Args:
+            kind: "turn_started", "question" or "turn_finished".
+            text: What the agent is waiting on, for a question.
+
+        Returns:
+            The event's `seq` in the event log.
+
+        Raises:
+            SandboxError: 409 while the agent on the host is in a turn, 422 for another kind.
+        """
+
+        url = f"{self._url}/events"
+        body = {"type": kind, "text": text}
+        res = _call_api("POST", url, json=body, headers=self._headers)
+
+        return res.json()["seq"]
+
     def events(self, after: int = 0) -> list[dict]:
         """Get the sandbox's events with a `seq` greater than `after`.
 

@@ -189,6 +189,30 @@ class MessageResponse(BaseModel):
     seq: int
 
 
+
+class TurnEventType(StrEnum):
+    """The turn events an agent outside the host may report; a subset of EventType."""
+
+    TURN_STARTED = "turn_started"
+    QUESTION = "question"
+    TURN_FINISHED = "turn_finished"
+
+
+class TurnEventRequest(BaseModel):
+    """A turn event from an agent outside the host, such as a Claude Code hook."""
+
+    type: TurnEventType
+    text: str = Field(
+        default="",
+        description="What the agent is waiting on, for a question. Ignored when empty.",
+    )
+
+
+class TurnEventResponse(BaseModel):
+    """Where the turn event landed in the event log."""
+
+    seq: int
+
 class Event(BaseModel):
     """One entry in a sandbox's conversation."""
 
