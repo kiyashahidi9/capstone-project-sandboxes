@@ -20,7 +20,7 @@ Coding agents fit best; data analysis agents fit too.
 |---|---|---|---|
 | **Claude Code** | MCP server | New, being tested | [docs/mcp.md](sbx/docs/mcp.md) |
 | **Codex CLI or another MCP client** | MCP server | Untested | [docs/mcp.md](sbx/docs/mcp.md) |
-| **Your own pipeline agent** (OpenAI Agents SDK, LangGraph, Claude Agent SDK, a custom loop) | MCP server, or call our Python SDK from your tools | New, being tested | [docs/mcp.md](sbx/docs/mcp.md), [docs/sdk.md](sbx/docs/sdk.md) |
+| **Your own pipeline agent** (OpenAI Agents SDK, LangGraph, Claude Agent SDK, a custom loop) | MCP server, or call our Python SDK from your tools | Untested | [docs/mcp.md](sbx/docs/mcp.md), [docs/sdk.md](sbx/docs/sdk.md) |
 | **Hand us your agent** to run on the server | Runner + agent contract | Works | [docs/agent_contract.md](sbx/docs/agent_contract.md) |
 
 With MCP or the SDK, your agent keeps running where it is now; only its commands and files go to the sandbox. Full HTTP API reference: `http://localhost:8000/docs` (with the tunnel from step 2 open).

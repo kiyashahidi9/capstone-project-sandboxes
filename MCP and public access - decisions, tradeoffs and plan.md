@@ -1,6 +1,6 @@
 # MCP and public access: decisions, tradeoffs and plan
 
-**Why:** most devs can't hand us their agent loop. Their agent lives in their own pipeline or in a harness like Claude Code. They need a way to connect to PenguinBox where their agent already is.
+**Why:** most devs can't hand us their agent loop. Their agent lives in their own pipeline or in a harness like Claude Code. They need a way to connect to penguinbox where their agent already is.
 
 **Order:** (1) mini MCP server first, (2) static IP + Caddy later.
 
@@ -55,10 +55,10 @@
 - **Network boundary:** reachable only through the SSH tunnel → reachable on the internet over HTTPS. Caddy forwards only the external routes; `/llm/*` and the turn-token routes stay on `127.0.0.1`.
 - **Auth model:** a third kind of credential (per-sandbox keys) joins the admin key and turn tokens.
 
-This changes who can reach PenguinBox and how it's secured, not how it works inside. In the diagram: Caddy + static IP in front of the VM, with public and local-only routes marked.
+This changes who can reach penguinbox and how it's secured, not how it works inside. In the diagram: Caddy + static IP in front of the VM, with public and local-only routes marked.
 
 ### Tradeoffs
-- ➕ Phones, pipelines and other servers can reach PenguinBox with a key. Your laptop doesn't need to be on, only the VM.
+- ➕ Phones, pipelines and other servers can reach penguinbox with a key. Your laptop doesn't need to be on, only the VM.
 - ➖ **Security work:** TLS, key handling, rate limits. We must re-check that sandboxes still can't reach the API or the key proxy.
 - ➖ **Cost:** ~$3.65/month while the VM runs (the same as the ephemeral IP we pay for now), **~$7.30/month while the VM is stopped**. It's billed to the client's GCP project as a separate Compute Engine line, and **keeps billing when the VM is stopped**. Delete unused IPs.
 - ➖ Needs a domain name (Cloud Domains keeps it in GCP).
@@ -66,7 +66,7 @@ This changes who can reach PenguinBox and how it's secured, not how it works ins
 ### Working on the same sandbox from another device
 - **Your work lives in the sandbox on the VM**, not on your laptop: files, installed packages, running processes. It keeps running (or stays paused) when your laptop is off.
 - **Another laptop:** set up Claude Code with the same MCP config and the same `SANDBOX_ID`, and it picks up the same files and processes. This works over the tunnel today if that laptop has `gcloud`. With Part 2 it only needs the URL and a key.
-- **Not carried over:** the conversation itself. That lives in Claude Code on the first device, not in PenguinBox.
+- **Not carried over:** the conversation itself. That lives in Claude Code on the first device, not in penguinbox.
 - **Phones:** not with stdio MCP, because a phone can't start a local server. That needs remote MCP or a small web client calling the API (see Later).
 
 ---
@@ -89,7 +89,7 @@ This changes who can reach PenguinBox and how it's secured, not how it works ins
 - [x] Exec route: record `tool_started` / `tool_completed` (+ test)
 - [x] 1b: `POST /sandboxes/{id}/events` route for turn started / question / turn finished (+ test; refused with 409 while a runner turn runs)
 - [x] 1b: `sbx/mcp_server/hook.py` + example Claude Code hooks config (`UserPromptSubmit`, `Notification`, `Stop`)
-- [x] Manual test doc: [Mini MCP manual test - Claude Code and a pipeline agent use a sandbox.md](Mini%20MCP%20manual%20test%20-%20Claude%20Code%20and%20a%20pipeline%20agent%20use%20a%20sandbox.md)
+- [x] Manual test doc: [Mini MCP manual test - Claude Code uses a sandbox.md](Mini%20MCP%20manual%20test%20-%20Claude%20Code%20uses%20a%20sandbox.md)
 - [ ] **Run that manual test on the VM**
 - [x] Short "Use with Claude Code" section in the root README
 

@@ -13,7 +13,7 @@ export $(grep SANDBOX_ADMIN_KEY .env)
 curl -s -X POST -H "Authorization: Bearer $SANDBOX_ADMIN_KEY" localhost:8000/sandboxes
 ```
 
-Copy the `"id"` from the answer (it looks like `sbx_3f9a…`). Reuse it as long as you want the same files and setup.
+Copy the `"id"` from the answer. It always starts with `sbx_` (like `sbx_3f9a…`); the 64-character admin key is not an ID. Reuse it as long as you want the same files and setup.
 
 ## 2. Add the MCP server to your client
 
@@ -74,11 +74,11 @@ To pause only when your agent's turn is over, report turns.
 {
   "hooks": {
     "UserPromptSubmit": [{"hooks": [{"type": "command", "timeout": 15,
-      "command": "SANDBOX_ID=<id> uv run --directory /path/to/repo/sbx python -m mcp_server.hook start"}]}],
+      "command": "SANDBOX_ID=<id> uv run --directory '/path/to/repo/sbx' python -m mcp_server.hook start"}]}],
     "Notification": [{"hooks": [{"type": "command", "timeout": 15,
-      "command": "SANDBOX_ID=<id> uv run --directory /path/to/repo/sbx python -m mcp_server.hook question"}]}],
+      "command": "SANDBOX_ID=<id> uv run --directory '/path/to/repo/sbx' python -m mcp_server.hook question"}]}],
     "Stop": [{"hooks": [{"type": "command", "timeout": 15,
-      "command": "SANDBOX_ID=<id> uv run --directory /path/to/repo/sbx python -m mcp_server.hook stop"}]}]
+      "command": "SANDBOX_ID=<id> uv run --directory '/path/to/repo/sbx' python -m mcp_server.hook stop"}]}]
   }
 }
 ```
