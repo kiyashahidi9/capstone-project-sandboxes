@@ -1,6 +1,6 @@
 # Persistent Sandboxes
 
-Persistent Firecracker microVM sandboxes for long-running coding agents, hosted on your own GCP project. All code lives in `sbx/`.
+Persistent Firecracker microVM sandboxes for long-running coding agents, hosted on your own GCP project, with a dashboard to manage sandboxes and see what each agent did, why a turn failed, and what the model was sent at each step. All code lives in `sbx/`.
 
 ## 1. Set up the host (on your computer, at the repo root)
 
