@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 import locks
 import host_manager
 import uploads
-from api import db, helpers
+from api import db, guards, lifecycle, recovery
 from api.main import app
 from api.models import EventType, SandboxState
 from runner import runner
@@ -79,7 +79,7 @@ def host(monkeypatch):
     monkeypatch.setattr(host_manager, "check_snapshot_files", lambda sandbox_id: None)
     monkeypatch.setattr(host_manager, "kill_firecracker", kill_firecracker)
     monkeypatch.setattr(host_manager, "destroy_sandbox", destroy_sandbox)
-    monkeypatch.setattr(helpers, "try_unfreeze", lambda sandbox_id: fake.calls.append("unfreeze"))
+    monkeypatch.setattr(lifecycle, "try_unfreeze", lambda sandbox_id: fake.calls.append("unfreeze"))
     monkeypatch.setattr(runner, "stop_turn", lambda sandbox_id: fake.calls.append("stop_turn"))
     return fake
 
@@ -287,7 +287,7 @@ def test_pause_cuts_off_the_turn_before_taking_the_lock(client, host, monkeypatc
 
 def test_pause_cuts_off_a_new_turn_that_took_the_lock_first(host, client, monkeypatch):
     make_sandbox(SandboxState.RUNNING)
-    monkeypatch.setattr(helpers, "LOCK_RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(guards, "LOCK_RETRY_SECONDS", 0.01)
     turn_lock = locks.lock_for(ID)
     turn_lock.acquire()
     stops = []
@@ -299,7 +299,7 @@ def test_pause_cuts_off_a_new_turn_that_took_the_lock_first(host, client, monkey
 
     monkeypatch.setattr(runner, "stop_turn", stop_turn)
 
-    helpers.pause(ID)
+    lifecycle.pause(ID)
 
     assert len(stops) == 2
     assert state_of() == SandboxState.PAUSED
@@ -309,7 +309,7 @@ def test_resume_on_a_running_sandbox_answers_at_once_while_a_turn_holds_the_lock
     make_sandbox(SandboxState.RUNNING)
 
     with locks.lock_for(ID):
-        outcome = run_in_thread(helpers.resume, ID)
+        outcome = run_in_thread(lifecycle.resume, ID)
         assert finishes(outcome)
 
     assert outcome.error.status_code == 409
@@ -401,7 +401,7 @@ def test_exec_on_a_running_sandbox_does_not_wait_for_the_lock(client, host):
     make_sandbox(SandboxState.RUNNING)
 
     with locks.lock_for(ID):
-        outcome = run_in_thread(helpers.ensure_running, ID)
+        outcome = run_in_thread(lifecycle.ensure_running, ID)
         assert finishes(outcome)
 
     assert outcome.error is None
@@ -423,9 +423,9 @@ def test_resume_sent_during_a_pause_waits_then_resumes(client, host):
     make_sandbox(SandboxState.RUNNING)
     host.pause_gate = threading.Event()
 
-    pausing = run_in_thread(helpers.pause, ID)
+    pausing = run_in_thread(lifecycle.pause, ID)
     wait_for_state(SandboxState.PAUSING)
-    resuming = run_in_thread(helpers.resume, ID)
+    resuming = run_in_thread(lifecycle.resume, ID)
     time.sleep(0.05)
     waited = resuming.thread.is_alive()
     host.pause_gate.set()
@@ -441,9 +441,9 @@ def test_delete_during_a_pause_waits_then_destroys(client, host):
     make_sandbox(SandboxState.RUNNING)
     host.pause_gate = threading.Event()
 
-    pausing = run_in_thread(helpers.pause, ID)
+    pausing = run_in_thread(lifecycle.pause, ID)
     wait_for_state(SandboxState.PAUSING)
-    deleting = run_in_thread(helpers.destroy, ID)
+    deleting = run_in_thread(lifecycle.destroy, ID)
     time.sleep(0.05)
     waited = deleting.thread.is_alive()
     host.pause_gate.set()
@@ -470,7 +470,7 @@ def test_different_sandboxes_do_not_wait_for_each_other(client, host):
     make_sandbox(SandboxState.PAUSED, OTHER_ID)
 
     with locks.lock_for(ID):
-        outcome = run_in_thread(helpers.resume, OTHER_ID)
+        outcome = run_in_thread(lifecycle.resume, OTHER_ID)
         assert finishes(outcome)
 
     assert state_of(OTHER_ID) == SandboxState.RUNNING
@@ -483,7 +483,7 @@ def test_different_sandboxes_do_not_wait_for_each_other(client, host):
 def test_startup_settles_a_pause_cut_off_while_the_vm_still_runs(host):
     make_sandbox(SandboxState.PAUSING)
 
-    helpers.recover_interrupted_changes()
+    recovery.recover_interrupted_changes()
 
     assert host.calls == ["unfreeze"]
     assert state_of() == SandboxState.RUNNING
@@ -493,7 +493,7 @@ def test_startup_settles_a_pause_cut_off_after_a_full_snapshot(host):
     make_sandbox(SandboxState.PAUSING)
     host.alive = False
 
-    helpers.recover_interrupted_changes()
+    recovery.recover_interrupted_changes()
 
     assert state_of() == SandboxState.PAUSED
     assert db.get_sandbox(ID).paused_at is not None
@@ -503,7 +503,7 @@ def test_startup_stops_a_stuck_vm_and_uses_its_snapshot(host):
     make_sandbox(SandboxState.PAUSING)
     host.healthy = False
 
-    helpers.recover_interrupted_changes()
+    recovery.recover_interrupted_changes()
 
     assert "kill" in host.calls
     assert state_of() == SandboxState.PAUSED
@@ -514,7 +514,7 @@ def test_startup_destroys_a_sandbox_with_no_vm_and_no_snapshot(host):
     host.alive = False
     host.snapshot = False
 
-    helpers.recover_interrupted_changes()
+    recovery.recover_interrupted_changes()
 
     assert state_of() == SandboxState.DESTROYED
 
@@ -522,7 +522,7 @@ def test_startup_destroys_a_sandbox_with_no_vm_and_no_snapshot(host):
 def test_startup_settles_a_finished_resume_as_running(host):
     make_sandbox(SandboxState.RESUMING)
 
-    helpers.recover_interrupted_changes()
+    recovery.recover_interrupted_changes()
 
     assert state_of() == SandboxState.RUNNING
 
@@ -531,7 +531,7 @@ def test_startup_settles_a_half_done_resume_as_paused(host):
     make_sandbox(SandboxState.RESUMING)
     host.healthy = False
 
-    helpers.recover_interrupted_changes()
+    recovery.recover_interrupted_changes()
 
     assert "kill" in host.calls
     assert state_of() == SandboxState.PAUSED
@@ -557,7 +557,7 @@ def test_shutdown_pauses_every_running_sandbox_and_leaves_the_rest(host):
     make_sandbox(SandboxState.RUNNING, OTHER_ID)
     already_paused = make_sandbox(SandboxState.PAUSED, "sbx_" + "c" * 32)
 
-    helpers.pause_running_sandboxes()
+    recovery.pause_running_sandboxes()
 
     assert state_of(ID) == SandboxState.PAUSED
     assert state_of(OTHER_ID) == SandboxState.PAUSED
@@ -578,7 +578,7 @@ def test_one_failed_pause_at_shutdown_does_not_stop_the_others(host, monkeypatch
     monkeypatch.setattr(host_manager, "pause_sandbox", pause_only_other)
     host.alive = True   # the failed one's VM is still up, so it goes back to running
 
-    helpers.pause_running_sandboxes()
+    recovery.pause_running_sandboxes()
 
     assert state_of(ID) == SandboxState.RUNNING
     assert state_of(OTHER_ID) == SandboxState.PAUSED

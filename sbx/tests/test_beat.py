@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 import host_manager
-from api import db, helpers
+from api import db, lifecycle
 from api.main import app
 from api.models import EventType, SandboxState
 from control import heartbeat
@@ -56,7 +56,7 @@ def test_a_waiting_sandbox_with_no_cpu_history_is_not_paused(tmp_path, monkeypat
     db.set_state(ID, SandboxState.RUNNING)
     db.append_event(ID, EventType.QUESTION, {"text": "which file?"})
     paused: list[str] = []
-    monkeypatch.setattr(helpers, "pause", lambda sandbox_id: paused.append(sandbox_id))
+    monkeypatch.setattr(lifecycle, "pause", lambda sandbox_id: paused.append(sandbox_id))
     stop = threading.Event()
     real_judge = judge_live
 
@@ -76,8 +76,8 @@ def test_a_pause_decision_pauses_and_a_resume_decision_resumes(monkeypatch):
     """The beat calls pause or resume for the sandbox the judge named."""
     paused: list[str] = []
     resumed: list[str] = []
-    monkeypatch.setattr(helpers, "pause", lambda sandbox_id: paused.append(sandbox_id))
-    monkeypatch.setattr(helpers, "resume", lambda sandbox_id: resumed.append(sandbox_id))
+    monkeypatch.setattr(lifecycle, "pause", lambda sandbox_id: paused.append(sandbox_id))
+    monkeypatch.setattr(lifecycle, "resume", lambda sandbox_id: resumed.append(sandbox_id))
     stop = threading.Event()
     other = "sbx_" + "b" * 32
 
@@ -103,8 +103,8 @@ def test_a_pause_failure_does_not_stop_the_beat(monkeypatch):
     def refuse(sandbox_id: str) -> None:
         raise HTTPException(status_code=409, detail="no")
 
-    monkeypatch.setattr(helpers, "pause", refuse)
-    monkeypatch.setattr(helpers, "resume", lambda sandbox_id: resumed.append(sandbox_id))
+    monkeypatch.setattr(lifecycle, "pause", refuse)
+    monkeypatch.setattr(lifecycle, "resume", lambda sandbox_id: resumed.append(sandbox_id))
     stop = threading.Event()
     other = "sbx_" + "b" * 32
 
@@ -135,7 +135,7 @@ def test_an_idle_quiet_sandbox_is_paused(tmp_path, monkeypatch):
         paused.append(sandbox_id)
         db.set_state(sandbox_id, SandboxState.PAUSED)
 
-    monkeypatch.setattr(helpers, "pause", fake_pause)
+    monkeypatch.setattr(lifecycle, "pause", fake_pause)
     memory = SampleMemory()
     start = datetime.now(UTC)
     found = None

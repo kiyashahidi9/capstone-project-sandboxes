@@ -15,33 +15,25 @@ from starlette.concurrency import run_in_threadpool
 import host_manager
 from api import db, llm_proxy
 from api.auth import require_admin, require_admin_key_set, require_admin_or_turn
-from api.helpers import (
-    HTTP_ACCEPTED,
-    HTTP_CREATED,
-    boot_sandbox,
-    build_create_response,
-    clean_up_after_restart,
-    pause_running_sandboxes,
-    restart_unfinished_uploads,
-    run_cleanup_until_stopped,
-    destroy,
-    ensure_running,
-    refuse_during_host_turn,
+from api.guards import HTTP_ACCEPTED, HTTP_CREATED, require_sandbox
+from api.guest import (
     fetch_file,
-    pause,
-    recover_interrupted_changes,
-    require_sandbox,
-    require_turn,
-    resume,
     run_command,
     run_recorded_command,
-    start_turn_in_background,
     store_file,
     text_from_body,
     to_background_response,
     to_execute_response,
-    turn_event_data,
 )
+from api.lifecycle import boot_sandbox, build_create_response, destroy, ensure_running, pause, resume
+from api.recovery import (
+    clean_up_after_restart,
+    pause_running_sandboxes,
+    recover_interrupted_changes,
+    restart_unfinished_uploads,
+    run_cleanup_until_stopped,
+)
+from api.turns import refuse_during_host_turn, require_turn, start_turn_in_background, turn_event_data
 from api.models import (
     CreateSandboxResponse,
     Event,

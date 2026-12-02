@@ -45,7 +45,7 @@ def filler_command(mib: int) -> str:
 def fill_memory(sandbox_id: str, mib: int) -> int:
     """Start the filler in the guest, wait until its memory is allocated, and return its PID."""
     pid = host_manager.exec(sandbox_id, filler_command(mib), background=True)["pid"]
-    host_manager.wait_until(
+    host_manager.common.wait_until(
         lambda: host_manager.exec(sandbox_id, f"test -f {FILL_MARKER}", timeout=10)["exit_code"] == 0,
         timeout=FILL_WAIT_TIMEOUT, interval=0.5,
         waiting_for=f"the filler to allocate {mib} MiB in {sandbox_id}",
@@ -74,12 +74,12 @@ def timed_call(step):
 
 def measure_one(size_mib: int, fill_fraction: float, cold: bool) -> dict:
     """Create a sandbox at size_mib, pause and resume it once, destroy it, and return every timing."""
-    host_manager.MEMORY_MIB = size_mib   # read at boot and by the snapshot size check
+    host_manager.config.MEMORY_MIB = size_mib   # read at boot and by the snapshot size check
     sandbox = host_manager.create_sandbox()
     try:
         filler_pid = fill_memory(sandbox.id, int(size_mib * fill_fraction)) if fill_fraction > 0 else None
         pause, pause_total = timed_call(lambda: host_manager.pause_sandbox(sandbox.id))
-        mem_file_mib = os.path.getsize(host_manager.mem_path(sandbox.id)) / host_manager.BYTES_PER_MIB
+        mem_file_mib = os.path.getsize(host_manager.mem_path(sandbox.id)) / host_manager.config.BYTES_PER_MIB
         if cold:
             drop_host_cache()
         resume, resume_total = timed_call(lambda: host_manager.resume_sandbox(sandbox.id))
@@ -120,7 +120,7 @@ def report(results: dict[int, list[dict]], args: argparse.Namespace) -> str:
     lost = [r for runs in results.values() for r in runs if not r["filler_survived"]]
     lines = [
         "# Pause/resume timings", "",
-        f"Medians of {args.runs} runs per size, in seconds. vCPUs: {host_manager.VCPU_COUNT}. "
+        f"Medians of {args.runs} runs per size, in seconds. vCPUs: {host_manager.config.VCPU_COUNT}. "
         f"RAM filled before pause: {args.fill:.0%}. Host file cache before resume: "
         f"{'dropped (cold)' if args.cold else 'kept (warm)'}.", "",
         markdown_table(results), "",

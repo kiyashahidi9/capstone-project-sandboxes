@@ -19,11 +19,11 @@ def test_new_ids_are_valid_and_unique():
     ids = {host_manager.new_sandbox_id() for _ in range(1000)}
     assert len(ids) == 1000
     for sandbox_id in ids:
-        host_manager.validate_sandbox_id(sandbox_id)   # does not raise
+        host_manager.paths.validate_sandbox_id(sandbox_id)   # does not raise
 
 
 def test_names_built_from_slot_number():
-    assert host_manager.namespace_for(7) == "sbx7"
+    assert host_manager.paths.namespace_for(7) == "sbx7"
     assert host_manager.guest_ip_for(7) == "10.201.0.7"
 
 
@@ -34,7 +34,7 @@ def test_names_built_from_slot_number():
 ])
 def test_validate_rejects_bad_ids(bad_id):
     with pytest.raises(ValueError):
-        host_manager.validate_sandbox_id(bad_id)
+        host_manager.paths.validate_sandbox_id(bad_id)
 
 
 # --- slots (SQLite) -------------------------------------------------------------
@@ -43,34 +43,34 @@ def test_validate_rejects_bad_ids(bad_id):
 def fake_sandboxes_root(tmp_path, monkeypatch):
     """Point SANDBOXES_ROOT (and so the state database) at a temporary folder instead of /var/sbx."""
     root = str(tmp_path)          # pytest gives a Path; we use plain strings
-    monkeypatch.setattr(host_manager, "SANDBOXES_ROOT", root)
+    monkeypatch.setattr(host_manager.config, "SANDBOXES_ROOT", root)
     return root
 
 
 def insert_slot(n, sandbox_id):
     """Mark slot n as taken by sandbox_id directly in the database (test setup)."""
-    with closing(host_manager.open_db()) as conn:
+    with closing(host_manager.slots.open_db()) as conn:
         conn.execute("INSERT INTO slots (n, sandbox_id) VALUES (?, ?)", (n, sandbox_id))
 
 
 def test_claims_lowest_free_slot(fake_sandboxes_root):
     insert_slot(1, "sbx_" + "1" * 32)
     insert_slot(3, "sbx_" + "3" * 32)
-    assert host_manager.claim_free_slot(ID_A) == 2
-    assert host_manager.find_slot(ID_A) == 2
-    assert host_manager.claim_free_slot(ID_B) == 4
+    assert host_manager.slots.claim_free_slot(ID_A) == 2
+    assert host_manager.slots.find_slot(ID_A) == 2
+    assert host_manager.slots.claim_free_slot(ID_B) == 4
 
 
 def test_raises_when_all_slots_taken(fake_sandboxes_root, monkeypatch):
-    monkeypatch.setattr(host_manager, "MAX_SANDBOX_NUMBER", 2)
-    host_manager.claim_free_slot(ID_A)
-    host_manager.claim_free_slot(ID_B)
+    monkeypatch.setattr(host_manager.config, "MAX_SANDBOX_NUMBER", 2)
+    host_manager.slots.claim_free_slot(ID_A)
+    host_manager.slots.claim_free_slot(ID_B)
     with pytest.raises(host_manager.NoFreeSlotsError, match="in use"):
-        host_manager.claim_free_slot("sbx_" + "c" * 32)
+        host_manager.slots.claim_free_slot("sbx_" + "c" * 32)
 
 
 def test_a_sandbox_cannot_hold_two_slots(fake_sandboxes_root):
-    host_manager.claim_free_slot(ID_A)
+    host_manager.slots.claim_free_slot(ID_A)
     with pytest.raises(sqlite3.IntegrityError):        # sandbox_id is UNIQUE
         insert_slot(5, ID_A)
 
@@ -83,7 +83,7 @@ def test_concurrent_claims_never_share_a_slot(fake_sandboxes_root):
 
     def claim(sandbox_id):
         start.wait()                                   # release all threads at once
-        results[sandbox_id] = host_manager.claim_free_slot(sandbox_id)
+        results[sandbox_id] = host_manager.slots.claim_free_slot(sandbox_id)
 
     threads = [threading.Thread(target=claim, args=(i,)) for i in ids]
     for t in threads:
@@ -95,56 +95,56 @@ def test_concurrent_claims_never_share_a_slot(fake_sandboxes_root):
 
 
 def test_find_slot(fake_sandboxes_root):
-    assert host_manager.find_slot(ID_A) is None          # empty database
-    n = host_manager.claim_free_slot(ID_A)
-    assert host_manager.find_slot(ID_A) == n
-    assert host_manager.find_slot(ID_B) is None
+    assert host_manager.slots.find_slot(ID_A) is None          # empty database
+    n = host_manager.slots.claim_free_slot(ID_A)
+    assert host_manager.slots.find_slot(ID_A) == n
+    assert host_manager.slots.find_slot(ID_B) is None
 
 
 def test_freed_slot_is_reused_under_a_new_id(fake_sandboxes_root):
     """The whole point of the change: slot numbers are reused, IDs are not."""
-    n = host_manager.claim_free_slot(ID_A)
-    host_manager.release_slot(n, ID_A)
-    assert host_manager.claim_free_slot(ID_B) == n
-    assert host_manager.find_slot(ID_A) is None          # old ID no longer reaches slot n
+    n = host_manager.slots.claim_free_slot(ID_A)
+    host_manager.slots.release_slot(n, ID_A)
+    assert host_manager.slots.claim_free_slot(ID_B) == n
+    assert host_manager.slots.find_slot(ID_A) is None          # old ID no longer reaches slot n
 
 
 def test_release_does_not_free_another_sandboxes_slot(fake_sandboxes_root):
-    n = host_manager.claim_free_slot(ID_B)
-    host_manager.release_slot(n, ID_A)                   # A doesn't hold it
-    assert host_manager.find_slot(ID_B) == n
-    host_manager.release_slot(99, ID_A)                  # missing slot: no error
+    n = host_manager.slots.claim_free_slot(ID_B)
+    host_manager.slots.release_slot(n, ID_A)                   # A doesn't hold it
+    assert host_manager.slots.find_slot(ID_B) == n
+    host_manager.slots.release_slot(99, ID_A)                  # missing slot: no error
 
 
 def test_require_slot_raises_lookup_error_for_unknown_sandbox(fake_sandboxes_root):
     with pytest.raises(LookupError):
-        host_manager.require_slot(ID_A)
+        host_manager.slots.require_slot(ID_A)
     with pytest.raises(ValueError):
-        host_manager.require_slot("../etc")
+        host_manager.slots.require_slot("../etc")
 
 
 def test_sandbox_manager_url(fake_sandboxes_root):
     insert_slot(2, ID_A)
-    assert host_manager.sandbox_manager_url(ID_A, "/health") == "http://10.201.0.2:49983/health"
+    assert host_manager.guest.sandbox_manager_url(ID_A, "/health") == "http://10.201.0.2:49983/health"
 
 
 # --- pid file and wait_until --------------------------------------------------
 
 def test_pid_round_trip(fake_sandboxes_root):
     os.mkdir(host_manager.sandbox_dir(ID_A))
-    assert host_manager.load_pid(ID_A) is None
-    host_manager.save_pid(ID_A, 4242)
-    assert host_manager.load_pid(ID_A) == 4242
+    assert host_manager.process.load_pid(ID_A) is None
+    host_manager.process.save_pid(ID_A, 4242)
+    assert host_manager.process.load_pid(ID_A) == 4242
 
 
 def test_stale_pid_is_not_ours():
     # PID 1 (init) exists but is certainly not this sandbox's Firecracker.
-    assert host_manager.pid_still_belongs_to_sandbox(1, ID_A) is False
+    assert host_manager.process.pid_still_belongs_to_sandbox(1, ID_A) is False
 
 
 def test_wait_until_times_out():
     with pytest.raises(TimeoutError, match="the thing"):
-        host_manager.wait_until(lambda: False, timeout=0.1, interval=0.02, waiting_for="the thing")
+        host_manager.common.wait_until(lambda: False, timeout=0.1, interval=0.02, waiting_for="the thing")
 
 
 # --- after a host reboot (6c): network and cgroup are wiped, the slot is not --------
@@ -152,10 +152,10 @@ def test_wait_until_times_out():
 def test_ensure_network_recreates_a_namespace_a_reboot_wiped(tmp_path, monkeypatch):
     """Checks a missing network namespace is created again for the sandbox's slot."""
     created = []
-    monkeypatch.setattr(host_manager, "NETNS_DIR", str(tmp_path))
-    monkeypatch.setattr(host_manager, "create_network", created.append)
+    monkeypatch.setattr(host_manager.config, "NETNS_DIR", str(tmp_path))
+    monkeypatch.setattr(host_manager.resources, "create_network", created.append)
 
-    host_manager.ensure_network(3)
+    host_manager.resources.ensure_network(3)
 
     assert created == [3]
 
@@ -164,46 +164,46 @@ def test_ensure_network_leaves_an_existing_namespace_alone(tmp_path, monkeypatch
     """Checks a namespace that's still there isn't created twice."""
     created = []
     (tmp_path / "sbx3").touch()
-    monkeypatch.setattr(host_manager, "NETNS_DIR", str(tmp_path))
-    monkeypatch.setattr(host_manager, "create_network", created.append)
+    monkeypatch.setattr(host_manager.config, "NETNS_DIR", str(tmp_path))
+    monkeypatch.setattr(host_manager.resources, "create_network", created.append)
 
-    host_manager.ensure_network(3)
+    host_manager.resources.ensure_network(3)
 
     assert created == []
 
 
 def test_ensure_cgroup_recreates_the_folders_a_reboot_wiped(tmp_path, monkeypatch):
     """Checks the sandbox's cgroup folder, and its parent, are made again; a second call changes nothing."""
-    monkeypatch.setattr(host_manager, "CGROUP_ROOT", str(tmp_path / "sandboxes"))
+    monkeypatch.setattr(host_manager.config, "CGROUP_ROOT", str(tmp_path / "sandboxes"))
 
-    host_manager.ensure_cgroup(ID_A)
-    host_manager.ensure_cgroup(ID_A)
+    host_manager.resources.ensure_cgroup(ID_A)
+    host_manager.resources.ensure_cgroup(ID_A)
 
     assert (tmp_path / "sandboxes" / ID_A).is_dir()
 
 
 def skip_network_and_cgroup(monkeypatch):
     """Makes resume act as if the sandbox's network and cgroup are still there, so no real ones get made."""
-    monkeypatch.setattr(host_manager, "ensure_network", lambda n: None)
-    monkeypatch.setattr(host_manager, "ensure_cgroup", lambda sandbox_id: None)
+    monkeypatch.setattr(host_manager.resources, "ensure_network", lambda n: None)
+    monkeypatch.setattr(host_manager.resources, "ensure_cgroup", lambda sandbox_id: None)
 
 
 def test_resume_recreates_network_and_cgroup_before_starting_the_vm(monkeypatch):
     """Checks resume rebuilds what a reboot wiped before Firecracker needs it."""
     calls = []
-    monkeypatch.setattr(host_manager, "require_resumable_files", lambda sandbox_id: None)
-    monkeypatch.setattr(host_manager, "require_stopped", lambda sandbox_id: None)
-    monkeypatch.setattr(host_manager, "require_slot", lambda sandbox_id: 3)
-    monkeypatch.setattr(host_manager, "remove_socket", lambda sandbox_id: None)
-    monkeypatch.setattr(host_manager, "ensure_network", lambda n: calls.append("network"))
-    monkeypatch.setattr(host_manager, "ensure_cgroup", lambda sandbox_id: calls.append("cgroup"))
-    monkeypatch.setattr(host_manager, "kill_firecracker", lambda sandbox_id: None)
+    monkeypatch.setattr(host_manager.snapshots, "require_resumable_files", lambda sandbox_id: None)
+    monkeypatch.setattr(host_manager.snapshots, "require_stopped", lambda sandbox_id: None)
+    monkeypatch.setattr(host_manager.slots, "require_slot", lambda sandbox_id: 3)
+    monkeypatch.setattr(host_manager.process, "remove_socket", lambda sandbox_id: None)
+    monkeypatch.setattr(host_manager.resources, "ensure_network", lambda n: calls.append("network"))
+    monkeypatch.setattr(host_manager.resources, "ensure_cgroup", lambda sandbox_id: calls.append("cgroup"))
+    monkeypatch.setattr(host_manager.process, "kill_firecracker", lambda sandbox_id: None)
 
     def start_vm_process(sandbox_id, n):
         calls.append("start")
         raise RuntimeError("stop the test here")
 
-    monkeypatch.setattr(host_manager, "start_vm_process", start_vm_process)
+    monkeypatch.setattr(host_manager.process, "start_vm_process", start_vm_process)
 
     with pytest.raises(RuntimeError, match="stop the test here"):
         host_manager.resume_sandbox(ID_A)
@@ -215,15 +215,15 @@ def test_resume_recreates_network_and_cgroup_before_starting_the_vm(monkeypatch)
 def test_create_sandbox_cleans_up_when_a_step_fails(fake_sandboxes_root, monkeypatch):
     """If any step fails, destroy_sandbox runs and the original error is raised."""
     destroyed = []
-    monkeypatch.setattr(host_manager, "new_sandbox_id", lambda: ID_A)
-    monkeypatch.setattr(host_manager, "ensure_cgroup_parent", lambda: None)
-    monkeypatch.setattr(host_manager, "copy_base_image", lambda sandbox_id: None)
+    monkeypatch.setattr(host_manager.paths, "new_sandbox_id", lambda: ID_A)
+    monkeypatch.setattr(host_manager.resources, "ensure_cgroup_parent", lambda: None)
+    monkeypatch.setattr(host_manager.resources, "copy_base_image", lambda sandbox_id: None)
 
     def failing_network(n):
         raise RuntimeError("netns_create.sh failed")
 
-    monkeypatch.setattr(host_manager, "create_network", failing_network)
-    monkeypatch.setattr(host_manager, "destroy_sandbox", destroyed.append)
+    monkeypatch.setattr(host_manager.resources, "create_network", failing_network)
+    monkeypatch.setattr(host_manager.lifecycle, "destroy_sandbox", destroyed.append)
 
     with pytest.raises(RuntimeError, match="netns_create.sh failed"):
         host_manager.create_sandbox()
@@ -233,13 +233,13 @@ def test_create_sandbox_cleans_up_when_a_step_fails(fake_sandboxes_root, monkeyp
 def test_create_sandbox_uses_the_id_it_is_given(fake_sandboxes_root, monkeypatch):
     """1g makes the ID first (to save its DB row), then passes it in."""
     destroyed = []
-    monkeypatch.setattr(host_manager, "ensure_cgroup_parent", lambda: None)
-    monkeypatch.setattr(host_manager, "copy_base_image", lambda sandbox_id: None)
+    monkeypatch.setattr(host_manager.resources, "ensure_cgroup_parent", lambda: None)
+    monkeypatch.setattr(host_manager.resources, "copy_base_image", lambda sandbox_id: None)
     def failing_network(n):
         raise RuntimeError("stop here")
 
-    monkeypatch.setattr(host_manager, "create_network", failing_network)
-    monkeypatch.setattr(host_manager, "destroy_sandbox", destroyed.append)
+    monkeypatch.setattr(host_manager.resources, "create_network", failing_network)
+    monkeypatch.setattr(host_manager.lifecycle, "destroy_sandbox", destroyed.append)
 
     with pytest.raises(RuntimeError, match="stop here"):
         host_manager.create_sandbox(ID_B)
@@ -247,7 +247,7 @@ def test_create_sandbox_uses_the_id_it_is_given(fake_sandboxes_root, monkeypatch
 
 
 def test_create_sandbox_rejects_bad_or_reused_ids(fake_sandboxes_root, monkeypatch):
-    monkeypatch.setattr(host_manager, "ensure_cgroup_parent", lambda: None)
+    monkeypatch.setattr(host_manager.resources, "ensure_cgroup_parent", lambda: None)
     with pytest.raises(ValueError):
         host_manager.create_sandbox("../etc")
     os.mkdir(host_manager.sandbox_dir(ID_A))           # ID_A already exists on this host
@@ -259,44 +259,44 @@ def test_create_sandbox_rejects_bad_or_reused_ids(fake_sandboxes_root, monkeypat
 def test_destroy_frees_slot_only_after_network_is_deleted(fake_sandboxes_root, monkeypatch):
     """A new sandbox must not get the slot while the old one's veth still exists."""
     events = []
-    monkeypatch.setattr(host_manager, "kill_firecracker", lambda sandbox_id: None)
-    monkeypatch.setattr(host_manager, "remove_cgroup", lambda sandbox_id: None)
+    monkeypatch.setattr(host_manager.process, "kill_firecracker", lambda sandbox_id: None)
+    monkeypatch.setattr(host_manager.resources, "remove_cgroup", lambda sandbox_id: None)
     monkeypatch.setattr(
-        host_manager, "delete_network",
-        lambda n: events.append(("network", n, host_manager.find_slot(ID_A))),
+        host_manager.resources, "delete_network",
+        lambda n: events.append(("network", n, host_manager.slots.find_slot(ID_A))),
     )
     os.mkdir(host_manager.sandbox_dir(ID_A))
-    n = host_manager.claim_free_slot(ID_A)
+    n = host_manager.slots.claim_free_slot(ID_A)
 
     host_manager.destroy_sandbox(ID_A)
 
     assert events == [("network", n, n)]               # slot still held while network was deleted
-    assert host_manager.find_slot(ID_A) is None
+    assert host_manager.slots.find_slot(ID_A) is None
     assert not os.path.exists(host_manager.sandbox_dir(ID_A))
 
 
 def test_destroy_keeps_the_slot_if_network_delete_fails(fake_sandboxes_root, monkeypatch):
     """If the network can't be removed, the slot must stay taken so nobody collides with it."""
-    monkeypatch.setattr(host_manager, "kill_firecracker", lambda sandbox_id: None)
-    monkeypatch.setattr(host_manager, "remove_cgroup", lambda sandbox_id: None)
+    monkeypatch.setattr(host_manager.process, "kill_firecracker", lambda sandbox_id: None)
+    monkeypatch.setattr(host_manager.resources, "remove_cgroup", lambda sandbox_id: None)
 
     def failing_delete(n):
         raise RuntimeError("netns_delete.sh failed")
 
-    monkeypatch.setattr(host_manager, "delete_network", failing_delete)
+    monkeypatch.setattr(host_manager.resources, "delete_network", failing_delete)
     os.mkdir(host_manager.sandbox_dir(ID_A))
-    n = host_manager.claim_free_slot(ID_A)
+    n = host_manager.slots.claim_free_slot(ID_A)
 
     with pytest.raises(RuntimeError):
         host_manager.destroy_sandbox(ID_A)
-    assert host_manager.find_slot(ID_A) == n
+    assert host_manager.slots.find_slot(ID_A) == n
 
 
 def test_destroy_without_a_slot_skips_network(fake_sandboxes_root, monkeypatch):
     """create can fail before claiming a slot; destroy must still clean the folder."""
-    monkeypatch.setattr(host_manager, "kill_firecracker", lambda sandbox_id: None)
-    monkeypatch.setattr(host_manager, "remove_cgroup", lambda sandbox_id: None)
-    monkeypatch.setattr(host_manager, "delete_network", lambda n: pytest.fail("no slot, no network"))
+    monkeypatch.setattr(host_manager.process, "kill_firecracker", lambda sandbox_id: None)
+    monkeypatch.setattr(host_manager.resources, "remove_cgroup", lambda sandbox_id: None)
+    monkeypatch.setattr(host_manager.resources, "delete_network", lambda n: pytest.fail("no slot, no network"))
     os.mkdir(host_manager.sandbox_dir(ID_A))
     host_manager.destroy_sandbox(ID_A)
     assert not os.path.exists(host_manager.sandbox_dir(ID_A))
@@ -307,7 +307,7 @@ def test_destroy_without_a_slot_skips_network(fake_sandboxes_root, monkeypatch):
 def test_is_sandbox_running_without_a_pid(fake_sandboxes_root):
     os.mkdir(host_manager.sandbox_dir(ID_A))
     assert host_manager.is_sandbox_running(ID_A) is False
-    host_manager.save_pid(ID_A, 1)                       # PID 1 exists but isn't this sandbox's Firecracker
+    host_manager.process.save_pid(ID_A, 1)                       # PID 1 exists but isn't this sandbox's Firecracker
     assert host_manager.is_sandbox_running(ID_A) is False
 
 
@@ -319,14 +319,14 @@ def test_is_sandbox_running_rejects_bad_ids():
 def test_list_host_sandboxes(fake_sandboxes_root):
     assert host_manager.list_host_sandboxes() == []
     os.mkdir(host_manager.sandbox_dir(ID_A))             # has a folder
-    host_manager.claim_free_slot(ID_B)                   # holds a slot but its folder is gone (orphan)
+    host_manager.slots.claim_free_slot(ID_B)                   # holds a slot but its folder is gone (orphan)
     os.mkdir(f"{fake_sandboxes_root}/sbx1")            # old-format leftover: not ours, ignored
     assert host_manager.list_host_sandboxes() == sorted([ID_A, ID_B])
 
 
 # --- pause_sandbox / resume_sandbox (4b) ----------------------------------------
 
-FULL_MEM_BYTES = host_manager.MEMORY_MIB * host_manager.BYTES_PER_MIB
+FULL_MEM_BYTES = host_manager.config.MEMORY_MIB * host_manager.config.BYTES_PER_MIB
 
 
 def write_file_of_size(path, size):
@@ -367,12 +367,12 @@ class FakeFirecracker:
 def fake_firecracker(fake_sandboxes_root, monkeypatch):
     """Swap the guest, Firecracker and kill calls that pause makes for a fake that records them."""
     fake = FakeFirecracker()
-    monkeypatch.setattr(host_manager, "require_running", lambda sandbox_id: None)
-    monkeypatch.setattr(host_manager, "sync_guest_disk", lambda sandbox_id: None)
-    monkeypatch.setattr(host_manager, "firecracker_client", lambda sandbox_id: nullcontext())
-    monkeypatch.setattr(host_manager, "firecracker_put", fake.put)
-    monkeypatch.setattr(host_manager, "firecracker_patch", fake.patch)
-    monkeypatch.setattr(host_manager, "kill_firecracker", fake.killed.append)
+    monkeypatch.setattr(host_manager.snapshots, "require_running", lambda sandbox_id: None)
+    monkeypatch.setattr(host_manager.guest, "sync_guest_disk", lambda sandbox_id: None)
+    monkeypatch.setattr(host_manager.firecracker_api, "firecracker_client", lambda sandbox_id: nullcontext())
+    monkeypatch.setattr(host_manager.firecracker_api, "firecracker_put", fake.put)
+    monkeypatch.setattr(host_manager.firecracker_api, "firecracker_patch", fake.patch)
+    monkeypatch.setattr(host_manager.process, "kill_firecracker", fake.killed.append)
     return fake
 
 
@@ -427,7 +427,7 @@ def test_pause_leaves_a_paused_sandboxs_snapshot_alone(fake_sandboxes_root):
     host_manager.vmstate_path, host_manager.mem_path, host_manager.disk_path,
 ], ids=["vmstate", "mem", "rootfs"])
 def test_resume_raises_when_a_file_is_missing(fake_sandboxes_root, monkeypatch, path_of_missing_file):
-    monkeypatch.setattr(host_manager, "start_vm_process", lambda sandbox_id, n: pytest.fail("must not start"))
+    monkeypatch.setattr(host_manager.process, "start_vm_process", lambda sandbox_id, n: pytest.fail("must not start"))
     write_full_snapshot(ID_A)
     os.remove(path_of_missing_file(ID_A))
     with pytest.raises(FileNotFoundError):
@@ -438,13 +438,13 @@ def test_resume_kills_firecracker_and_keeps_the_snapshot_if_a_step_fails(fake_sa
     """The snapshot is the only copy of the sandbox, so a failed resume must leave it for a retry."""
     killed = []
     skip_network_and_cgroup(monkeypatch)
-    monkeypatch.setattr(host_manager, "start_vm_process", lambda sandbox_id, n: 4242)
-    monkeypatch.setattr(host_manager, "kill_firecracker", killed.append)
+    monkeypatch.setattr(host_manager.process, "start_vm_process", lambda sandbox_id, n: 4242)
+    monkeypatch.setattr(host_manager.process, "kill_firecracker", killed.append)
 
     def failing_load(sandbox_id):
         raise RuntimeError("snapshot/load rejected")
 
-    monkeypatch.setattr(host_manager, "restore_vm", failing_load)
+    monkeypatch.setattr(host_manager.firecracker_api, "restore_vm", failing_load)
     write_full_snapshot(ID_A)
     insert_slot(2, ID_A)
 
@@ -474,13 +474,13 @@ class FakeGuestAgent:
 def fake_guest(monkeypatch):
     """Send the host manager's calls to the sandbox manager (sandbox_manager/) to a fake instead of a real VM."""
     guest = FakeGuestAgent()
-    monkeypatch.setattr(host_manager.httpx, "post", guest.post)
-    monkeypatch.setattr(host_manager, "sandbox_manager_url", lambda sandbox_id, path: f"http://guest{path}")
+    monkeypatch.setattr(host_manager.guest.httpx, "post", guest.post)
+    monkeypatch.setattr(host_manager.guest, "sandbox_manager_url", lambda sandbox_id, path: f"http://guest{path}")
     return guest
 
 
 def test_sync_calls_the_guest_sync_endpoint(fake_guest):
-    host_manager.sync_guest_disk(ID_A)
+    host_manager.guest.sync_guest_disk(ID_A)
     assert fake_guest.posts == [("http://guest/sync", None)]
 
 
@@ -488,12 +488,12 @@ def test_sync_fails_the_pause_if_the_guest_cannot_sync(fake_guest):
     """A pause without a flushed disk could corrupt files, so an error must stop it."""
     fake_guest.status_code = 500
     with pytest.raises(httpx.HTTPStatusError):
-        host_manager.sync_guest_disk(ID_A)
+        host_manager.guest.sync_guest_disk(ID_A)
 
 
 def test_set_clock_sends_the_hosts_time(fake_guest, monkeypatch):
-    monkeypatch.setattr(host_manager.time, "time_ns", lambda: 1_794_960_000_000_000_000)
-    host_manager.set_guest_clock(ID_A)
+    monkeypatch.setattr(host_manager.guest.time, "time_ns", lambda: 1_794_960_000_000_000_000)
+    host_manager.guest.set_guest_clock(ID_A)
     assert fake_guest.posts == [("http://guest/clock", {"unix_ns": 1_794_960_000_000_000_000})]
 
 
@@ -502,9 +502,9 @@ def resumable(fake_sandboxes_root, monkeypatch):
     """Make resume_sandbox run without Firecracker, recording the order of its steps."""
     steps = []
     skip_network_and_cgroup(monkeypatch)
-    monkeypatch.setattr(host_manager, "start_vm_process", lambda sandbox_id, n: steps.append("start") or 4242)
-    monkeypatch.setattr(host_manager, "restore_vm", lambda sandbox_id: steps.append("load"))
-    monkeypatch.setattr(host_manager, "wait_for_sandbox_manager", lambda sandbox_id: steps.append("health"))
+    monkeypatch.setattr(host_manager.process, "start_vm_process", lambda sandbox_id, n: steps.append("start") or 4242)
+    monkeypatch.setattr(host_manager.firecracker_api, "restore_vm", lambda sandbox_id: steps.append("load"))
+    monkeypatch.setattr(host_manager.guest, "wait_for_sandbox_manager", lambda sandbox_id: steps.append("health"))
     write_full_snapshot(ID_A)
     insert_slot(2, ID_A)
     return steps
@@ -521,7 +521,7 @@ def test_resume_sets_the_clock_after_the_guest_answers(resumable, fake_guest):
 def test_resume_still_succeeds_if_the_clock_cannot_be_set(resumable, fake_guest, monkeypatch):
     """A sandbox manager from before /clock answers 404; the sandbox must still come back."""
     killed = []
-    monkeypatch.setattr(host_manager, "kill_firecracker", killed.append)
+    monkeypatch.setattr(host_manager.process, "kill_firecracker", killed.append)
     fake_guest.status_code = 404
     timings = host_manager.resume_sandbox(ID_A)
     assert timings["clock_set"] is False
@@ -535,13 +535,13 @@ def fake_cgroup_root(tmp_path, monkeypatch):
     """Point CGROUP_ROOT at a temporary folder instead of /sys/fs/cgroup/sandboxes."""
     root = str(tmp_path / "cgroup")
     os.makedirs(root)
-    monkeypatch.setattr(host_manager, "CGROUP_ROOT", root)
+    monkeypatch.setattr(host_manager.config, "CGROUP_ROOT", root)
     return root
 
 
 def write_cpu_stat(sandbox_id, usage_usec):
     """Write a cgroup cpu.stat that includes usage_usec among the other counters."""
-    folder = host_manager.cgroup_dir(sandbox_id)
+    folder = host_manager.paths.cgroup_dir(sandbox_id)
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, "cpu.stat"), "w", encoding="utf-8") as stat:
         stat.write(f"user_usec {usage_usec // 2}\n")

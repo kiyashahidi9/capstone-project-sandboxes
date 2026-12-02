@@ -47,7 +47,7 @@ def slots_table_sql(schema_sql):
 # --- setup ------------------------------------------------------------------
 
 def test_schema_file_matches_host_manager_slots_schema():
-    assert slots_table_sql(db.SCHEMA_PATH.read_text()) == slots_table_sql(host_manager.SLOTS_SCHEMA)
+    assert slots_table_sql(db.SCHEMA_PATH.read_text()) == slots_table_sql(host_manager.slots.SLOTS_SCHEMA)
 
 
 def test_create_tables_is_safe_to_run_twice():
