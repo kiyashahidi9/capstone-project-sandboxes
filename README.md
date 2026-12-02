@@ -18,7 +18,7 @@ Coding agents fit best; data analysis agents fit too.
 
 | Your agent | How it connects | Status | Guide |
 |---|---|---|---|
-| **Claude Code** | MCP server | New, being tested | [docs/mcp.md](sbx/docs/mcp.md) |
+| **Claude Code** | MCP server | Works (tested on the VM) | [docs/mcp.md](sbx/docs/mcp.md) |
 | **Hand us your agent** to run on the server | Runner + agent contract | Works | [docs/agent_contract.md](sbx/docs/agent_contract.md), [docs/sdk.md](sbx/docs/sdk.md) |
 
 With MCP, Claude Code keeps running on your machine; only its commands and files go to the sandbox. Full HTTP API reference: `http://localhost:8000/docs` (with the tunnel from step 2 open).

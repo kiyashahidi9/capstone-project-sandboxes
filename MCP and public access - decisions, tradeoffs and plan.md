@@ -90,7 +90,7 @@ This changes who can reach penguinbox and how it's secured, not how it works ins
 - [x] 1b: `POST /sandboxes/{id}/events` route for turn started / question / turn finished (+ test; refused with 409 while a runner turn runs)
 - [x] 1b: `sbx/mcp_server/hook.py` + example Claude Code hooks config (`UserPromptSubmit`, `Notification`, `Stop`)
 - [x] Manual test doc: [Mini MCP manual test - Claude Code uses a sandbox.md](Mini%20MCP%20manual%20test%20-%20Claude%20Code%20uses%20a%20sandbox.md)
-- [ ] **Run that manual test on the VM**
+- [x] **Run that manual test on the VM** (Parts A–C passed, 2026-12-01)
 - [x] Short "Use with Claude Code" section in the root README
 
 **Part 2: static IP + Caddy**
