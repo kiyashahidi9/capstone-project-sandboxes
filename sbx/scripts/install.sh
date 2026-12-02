@@ -42,8 +42,11 @@ REPO_URL=https://github.com/kiyashahidi9/capstone-project-sandboxes.git
 LOCAL_REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 REMOTE_REPO=/home/$VM_USER/capstone-project-sandboxes
 AGENT_UPLOAD=/home/$VM_USER/agent-upload
+UPLOAD_DIR=/home/$VM_USER/.sbx-upload      # Windows only: private (700) folder that piped input is copied into
 SSH_TRIES=24                      # a new VM takes up to about two minutes to accept SSH
 SSH_WAIT_SECONDS=5
+BILLING_TRIES=4                   # the billing check can hit Google's per-minute rate limit (429)
+BILLING_WAIT_SECONDS=20
 ADMIN_KEY=""                      # set only when this run makes a new .env
 SERVICE=sbx-api
 API_TRIES=15                      # the API takes a few seconds to start
@@ -82,8 +85,20 @@ current_project() {
 }
 
 # Stops unless billing is turned on for the project.
+# a failed check (e.g. Google's 429 "quota exceeded" rate limit) is retried, not mistaken for billing being off
 require_billing() {
-  [[ $(gcloud billing projects describe "$PROJECT" --format='value(billingEnabled)') == True ]] \
+  local enabled="" try
+  for ((try = 1; try <= BILLING_TRIES; try++)); do
+    if enabled=$(gcloud billing projects describe "$PROJECT" --format='value(billingEnabled)' 2>/dev/null); then
+      break
+    fi
+    enabled=""
+    echo "   couldn't check billing (Google may be rate-limiting), trying again in ${BILLING_WAIT_SECONDS}s..." >&2
+    sleep "$BILLING_WAIT_SECONDS"
+  done
+
+  [[ -n $enabled ]] || die "couldn't check billing for $PROJECT after $BILLING_TRIES tries; wait a minute and rerun"
+  [[ $enabled == True ]] \
     || die "turn on billing for $PROJECT: https://console.cloud.google.com/billing/linkedaccount?project=$PROJECT"
 }
 
@@ -156,6 +171,29 @@ vm_ssh() {
   gcloud compute ssh "$VM_USER@$VM_NAME" --zone="$ZONE" --quiet --command="$*"
 }
 
+# Runs a command on the VM with this script's piped input as the command's input.
+# macOS and Linux pipe straight into vm_ssh. Windows can't: gcloud uses PuTTY there, which sends "y"
+# (its host-key answer) instead of the input. So on Windows the input is saved to a file only this user
+# can read, copied into a private folder on the VM, and fed to the command from there.
+vm_ssh_input() {
+  if [[ $OSTYPE != msys* && $OSTYPE != cygwin* ]]; then
+    vm_ssh "$*"
+    return
+  fi
+
+  local file
+  file=$(mktemp)
+  chmod 600 "$file"
+  cat > "$file"
+  if ! vm_ssh "install -d -m 700 $UPLOAD_DIR" >/dev/null \
+      || ! gcloud compute scp "$file" "$VM_USER@$VM_NAME:$UPLOAD_DIR/input" --zone="$ZONE" --quiet >/dev/null; then
+    rm -f "$file"
+    return 1
+  fi
+  rm -f "$file"
+  vm_ssh "( $* ) < $UPLOAD_DIR/input; status=\$?; rm -f $UPLOAD_DIR/input; exit \$status"
+}
+
 # Waits until the VM accepts SSH, which takes up to about two minutes after it's created.
 wait_for_ssh() {
   local try
@@ -203,7 +241,7 @@ write_env() {
   echo
   [[ -n $openai_key ]] || die "an OpenAI key is required"
   ADMIN_KEY=$(openssl rand -hex 32)
-  env_contents "$openai_key" | vm_ssh "sudo tee $REMOTE_REPO/.env >/dev/null && sudo chmod 600 $REMOTE_REPO/.env"
+  env_contents "$openai_key" | vm_ssh_input "sudo tee $REMOTE_REPO/.env >/dev/null && sudo chmod 600 $REMOTE_REPO/.env"
 }
 
 # Gives the text of a new .env for this host.
@@ -225,7 +263,7 @@ send_agent() {
   name=$(basename "$AGENT_PATH")
   COPYFILE_DISABLE=1 tar -C "$parent" --no-xattrs -czf - \
       --exclude='.env*' --exclude=.venv --exclude=.git --exclude=__pycache__ "$name" \
-    | vm_ssh "rm -rf $AGENT_UPLOAD && mkdir -p $AGENT_UPLOAD && tar -xzf - -C $AGENT_UPLOAD"
+    | vm_ssh_input "rm -rf $AGENT_UPLOAD && mkdir -p $AGENT_UPLOAD && tar -xzf - -C $AGENT_UPLOAD"
 }
 
 # Locks the agent down on the VM, installing the client's agent first when --agent was given.
