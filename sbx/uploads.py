@@ -169,8 +169,8 @@ def finish(job: UploadJob, status: UploadStatus) -> None:
             del _jobs[job.sandbox_id]
 
 
-def remember_session(job: UploadJob, filename: str, session_url: str) -> None:
-    """Stores the Cloud Storage session for this file, unless the upload was already stopped."""
+def remember_session(job: UploadJob, filename: str, session_url: str | None) -> None:
+    """Stores the Cloud Storage session for this file, unless the upload was already stopped. None clears the URL."""
     with _jobs_lock:
         if job.stop.is_set() or not is_current(job):
             raise UploadStopped
@@ -271,12 +271,7 @@ def storage_bucket() -> storage.Bucket:
 
 def stored_size(name: str) -> int | None:
     """Gives how many bytes the bucket already has of one object, or None when the object is absent."""
-    bucket = storage_bucket()
-    contents = getattr(bucket, "objects", None)
-    if isinstance(contents, dict):
-        data = contents.get(name)
-        return None if data is None else len(data)
-    blob = bucket.blob(name)
+    blob = storage_bucket().blob(name)
     if not blob.exists():
         return None
     blob.reload()
@@ -295,40 +290,7 @@ def send_file(job: UploadJob, path: str) -> None:
     size: int = os.path.getsize(path)
     if stored_size(name) == size:
         return
-    blob = storage_bucket().blob(name, chunk_size=CHUNK_BYTES)
-    if hasattr(blob, "upload_chunk"):
-        send_chunks(job, path, blob, filename, size)
-        return
     send_gcs(job, path, filename, size)
-
-
-def send_chunks(job: UploadJob, path: str, blob, filename: str, size: int) -> None:
-    """Sends one file through a blob that accepts a chunk and reports how many bytes it kept."""
-    row = db.get_sandbox(job.sandbox_id)
-    session_url: str | None = None
-    if row.upload_snapshot_id == job.snapshot_id and row.upload_object == filename:
-        session_url = row.upload_session_url
-    if not session_url:
-        session_url = blob.session_url()
-    remember_session(job, filename, session_url)
-    begin = getattr(blob, "begin_upload_attempt", None)
-    if begin is not None:
-        begin()
-    offset: int = blob.confirmed_bytes()
-    with open(path, "rb") as handle:
-        while offset < size:
-            handle.seek(offset)
-            with job.reading:
-                if job.stop.is_set():
-                    raise UploadStopped
-                chunk: bytes = handle.read(CHUNK_BYTES)
-            if not chunk:
-                break
-            blob.upload_chunk(offset, chunk)
-            offset = blob.confirmed_bytes()
-    finish_upload = getattr(blob, "finish_upload", None)
-    if finish_upload is not None:
-        finish_upload()
 
 
 def send_gcs(job: UploadJob, path: str, filename: str, size: int) -> None:
@@ -345,29 +307,59 @@ def send_gcs(job: UploadJob, path: str, filename: str, size: int) -> None:
         saved = row.upload_session_url
     transport = bucket.client._http
     with open(path, "rb") as handle:
+        reader = StoppableReader(handle, job)
         upload = ResumableUpload(upload_url, CHUNK_BYTES)
-        if saved:
-            upload._resumable_url = saved
-            upload._total_bytes = size
-            upload._stream = handle
-            upload.recover(transport)
-        else:
-            upload.initiate(
-                transport, handle, {"name": name}, UPLOAD_CONTENT_TYPE, total_bytes=size,
-            )
-            remember_session(job, filename, upload.resumable_url)
+        restarted: bool = False
+        if not (saved and session_still_there(upload, reader, saved, size, transport, filename)):
+            upload = start_new_session(job, filename, name, size, transport, upload_url, reader)
+            restarted = True
         while upload.bytes_uploaded < size:
             if job.stop.is_set():
                 raise UploadStopped
-            handle.seek(upload.bytes_uploaded)
-            upload._stream = handle
+            reader.seek(upload.bytes_uploaded)
+            upload._stream = reader
             try:
                 upload.transmit_next_chunk(transport)
-            except Exception:
-                upload.recover(transport)
+            except UploadStopped:
                 raise
-            if upload.bytes_uploaded < size:
-                upload.recover(transport)
+            except Exception as error:
+                if session_still_there(upload, reader, upload.resumable_url, size, transport, filename):
+                    raise error
+                if restarted:
+                    raise error
+                upload = start_new_session(job, filename, name, size, transport, upload_url, reader)
+                restarted = True
+                continue
+            if upload.bytes_uploaded < size and not session_still_there(
+                upload, reader, upload.resumable_url, size, transport, filename,
+            ):
+                if restarted:
+                    raise ConnectionError(f"upload session for {filename} is gone")
+                upload = start_new_session(job, filename, name, size, transport, upload_url, reader)
+                restarted = True
+
+
+def session_still_there(upload: ResumableUpload, reader: StoppableReader, session_url: str, size: int, transport, filename: str) -> bool:
+    """Asks the saved session how many bytes it has kept. False means Cloud Storage has dropped that session."""
+    upload._resumable_url = session_url
+    upload._total_bytes = size
+    upload._stream = reader
+    try:
+        upload.recover(transport)
+        return True
+    except Exception:
+        logger.warning("upload session for %s is gone; sending that file again from byte 0", filename)
+        return False
+
+
+def start_new_session(job: UploadJob, filename: str, name: str, size: int, transport, upload_url: str, reader: StoppableReader) -> ResumableUpload:
+    """Opens a new session for this file and stores its URL. The file is sent again from byte 0."""
+    remember_session(job, filename, None)
+    reader.seek(0)
+    upload = ResumableUpload(upload_url, CHUNK_BYTES)
+    upload.initiate(transport, reader, {"name": name}, UPLOAD_CONTENT_TYPE, total_bytes=size)
+    remember_session(job, filename, upload.resumable_url)
+    return upload
 
 
 def send_complete_marker(job: UploadJob) -> None:

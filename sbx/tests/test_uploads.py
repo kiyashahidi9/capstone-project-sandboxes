@@ -88,11 +88,29 @@ class FakeBlob:
         self.bucket.wait_at_gate(self.name)
         self.bucket.raise_if_past_fail_after(self.name)
 
+    def exists(self) -> bool:
+        """Reports whether this object is already stored, including an empty complete marker."""
+        return self.name in self.bucket.objects
+
+    def reload(self) -> None:
+        """Loads the stored size, which is what Cloud Storage reports for an existing object."""
+        data = self.bucket.objects.get(self.name)
+        self.size = None if data is None else len(data)
+        self.crc32c = None if data is None else downloads.crc32c_base64(data)
+        if data is not None and self.bucket.bad_crc:
+            self.crc32c = "deadbeef"
+
     def download_range(self, start: int, end: int) -> bytes:
         """Gives the bytes from start through end, inclusive, and records that range."""
         self.bucket.fail_if_asked(self.name)
         self.bucket.ranges.append((self.name, start, end))
         return self.bucket.objects[self.name][start:end + 1]
+
+    def download_to_file(self, file_obj, start: int = 0, end: int | None = None, checksum=None) -> None:
+        """Writes one byte range into a file object, the call downloads.py makes."""
+        if end is None:
+            end = len(self.bucket.objects[self.name]) - 1
+        file_obj.write(self.download_range(start, end))
 
     def upload_from_string(self, data):
         """Stores a small object straight away."""
@@ -125,6 +143,7 @@ class FakeBucket:
         self.hold_back = {}          # object-name ending -> keep this many bytes of the next chunk uncommitted
         self.ranges = []             # (object name, start, end) inclusive ranges a download asked for
         self.reads = 0
+        self.bad_crc = False          # report a checksum that will not match the downloaded file
         self.failures_left = {}      # object-name ending -> how many more tries should fail
         self.gate_on = None          # object-name ending whose upload waits at the gate after each chunk
         self.at_gate = threading.Event()
@@ -182,6 +201,7 @@ def bucket(tmp_path, monkeypatch):
     monkeypatch.setattr(uploads, "RETRY_DELAY_SECONDS", 0)
     fake = FakeBucket()
     monkeypatch.setattr(uploads, "storage_bucket", lambda: fake)
+    monkeypatch.setattr(uploads, "send_gcs", send_chunks)
     monkeypatch.setattr(uploads, "_jobs", {})
     db.create_tables()
     ensure_resume_columns()
@@ -189,6 +209,37 @@ def bucket(tmp_path, monkeypatch):
     db.set_state(ID, SandboxState.PAUSED)
     write_snapshot_files()
     return fake
+
+
+def send_chunks(job, path: str, filename: str, size: int) -> None:
+    """Sends one file through the fake blob and continues from the byte count the fake says it kept."""
+    name: str = uploads.object_path(job.sandbox_id, job.snapshot_id, filename)
+    blob = uploads.storage_bucket().blob(name)
+    row = db.get_sandbox(job.sandbox_id)
+    session_url: str | None = None
+    if row.upload_snapshot_id == job.snapshot_id and row.upload_object == filename:
+        session_url = row.upload_session_url
+    if not session_url:
+        session_url = blob.session_url()
+    uploads.remember_session(job, filename, session_url)
+    blob.begin_upload_attempt()
+    offset: int = blob.confirmed_bytes()
+    with open(path, "rb") as handle:
+        while offset < size:
+            handle.seek(offset)
+            with job.reading:
+                if job.stop.is_set():
+                    raise uploads.UploadStopped
+                chunk: bytes = handle.read(uploads.CHUNK_BYTES)
+            if not chunk:
+                break
+            blob.upload_chunk(offset, chunk)
+            if job.stop.is_set():
+                raise uploads.UploadStopped
+            offset = blob.confirmed_bytes()
+    if job.stop.is_set():
+        raise uploads.UploadStopped
+    blob.finish_upload()
 
 
 def write_snapshot_files():
@@ -637,3 +688,17 @@ def test_a_newer_snapshot_drops_the_old_partial_and_its_offset(bucket):
     assert resume_row()["download_snapshot_id"] != OLDER
     mem_ranges: list[int] = [start for name, start, end in bucket.ranges if name.endswith("/mem")]
     assert mem_ranges[0] == 0
+
+
+def test_a_bad_checksum_does_not_replace_local_files(bucket):
+    """Checks a finished download is thrown away when it does not match the object's checksum."""
+    before: dict[str, bytes | None] = local_contents()
+    put_in_bucket(bucket, NEWER)
+    bucket.bad_crc = True
+
+    with pytest.raises(OSError):
+        downloads.restore_from_bucket(ID)
+
+    assert local_contents() == before
+    assert resume_row()["download_offset"] == 0
+    assert partial_files() == []

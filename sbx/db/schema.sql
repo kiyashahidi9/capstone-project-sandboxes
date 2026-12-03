@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS sandboxes (
     turn_state    TEXT NOT NULL DEFAULT 'idle' CHECK (turn_state IN ('idle', 'working')),  -- is the agent running a turn right now
     snapshot_dir  TEXT,               -- host folder holding the snapshot; NULL unless paused
     paused_at     INTEGER,            -- unix seconds; NULL unless paused
-    upload_status TEXT CHECK (upload_status IN ('pending', 'uploading', 'done', 'failed', 'cancelled'))
+    upload_status TEXT CHECK (upload_status IN ('pending', 'uploading', 'done', 'failed', 'cancelled')),
                                       -- copy of the latest snapshot to the bucket (uploads.py); NULL if never uploaded
     upload_snapshot_id   TEXT,        -- bucket folder this pause is filling; NULL when no upload is in progress
     upload_object        TEXT CHECK (upload_object IN ('vmstate', 'mem', 'rootfs.ext4')),
