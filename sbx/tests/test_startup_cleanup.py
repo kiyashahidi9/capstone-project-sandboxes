@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import host_manager
+import downloads
 import uploads
 from api import db, lifecycle, recovery
 from api.main import app
@@ -157,7 +158,7 @@ def test_a_paused_sandbox_with_a_full_snapshot_is_kept(host):
 
 def test_a_paused_sandbox_with_no_local_snapshot_is_kept_if_the_bucket_has_a_copy(host, monkeypatch):
     """Checks startup doesn't destroy a sandbox that resume can still restore from the bucket (7b)."""
-    monkeypatch.setattr(uploads, "has_complete_copy", lambda sandbox_id: True)
+    monkeypatch.setattr(downloads, "has_complete_copy", lambda sandbox_id: True)
     make_sandbox(host, SandboxState.PAUSED, vm_up=False, snapshot_ok=False)
 
     recovery.clean_up_after_restart()
@@ -171,7 +172,7 @@ def test_a_paused_sandbox_is_kept_if_the_bucket_cannot_be_checked(host, monkeypa
     def unreachable(sandbox_id):
         raise ConnectionError("bucket unreachable")
 
-    monkeypatch.setattr(uploads, "has_complete_copy", unreachable)
+    monkeypatch.setattr(downloads, "has_complete_copy", unreachable)
     make_sandbox(host, SandboxState.PAUSED, vm_up=False, snapshot_ok=False)
 
     recovery.clean_up_after_restart()

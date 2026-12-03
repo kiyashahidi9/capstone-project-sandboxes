@@ -78,6 +78,12 @@ class SandboxRow(BaseModel):
     snapshot_dir: str | None = None # host folder holding the snapshot; None unless paused
     paused_at: int | None = None    # unix seconds; None unless paused
     upload_status: UploadStatus | None = None   # copy of the latest snapshot to the bucket; None if never uploaded
+    upload_snapshot_id: str | None = None       # bucket folder this pause is filling; None when no upload is in progress
+    upload_object: str | None = None            # vmstate, mem, or rootfs.ext4; the file upload_session_url is reading
+    upload_session_url: str | None = None       # Cloud Storage address for continuing that file
+    download_snapshot_id: str | None = None     # bucket folder the partial download belongs to
+    download_object: str | None = None          # vmstate, mem, or rootfs.ext4; the file download_offset counts
+    download_offset: int | None = None          # bytes of that file flushed to disk; None if no download, 0 if none confirmed
     n: int | None = None            # network slot; None when it holds none
 
 

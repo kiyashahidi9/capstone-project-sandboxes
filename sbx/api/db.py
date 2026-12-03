@@ -20,7 +20,9 @@ DB_BUSY_TIMEOUT = 5.0             # seconds a writer waits for another writer be
 # Sandboxes joined to slots; LEFT JOIN keeps sandboxes that hold no slot (their n is NULL).
 SELECT_SANDBOXES = """
     SELECT sandboxes.id, sandboxes.state, sandboxes.created_at, sandboxes.updated_at,
-           sandboxes.turn_state, sandboxes.snapshot_dir, sandboxes.paused_at, sandboxes.upload_status, slots.n
+           sandboxes.turn_state, sandboxes.snapshot_dir, sandboxes.paused_at, sandboxes.upload_status,
+           sandboxes.upload_snapshot_id, sandboxes.upload_object, sandboxes.upload_session_url,
+           sandboxes.download_snapshot_id, sandboxes.download_object, sandboxes.download_offset, slots.n
     FROM sandboxes
     LEFT JOIN slots ON slots.sandbox_id = sandboxes.id
 """
@@ -201,6 +203,38 @@ def set_upload_status(sandbox_id: str, status: UploadStatus) -> None:
         conn.execute(
             "UPDATE sandboxes SET upload_status = ? WHERE id = ?",
             (status, sandbox_id),
+        )
+
+
+def set_upload_resume(
+    sandbox_id: str,
+    snapshot_id: str | None,
+    object_name: str | None,
+    session_url: str | None,
+) -> None:
+    """Records which file is being uploaded and the Cloud Storage session that can continue it. None clears it."""
+    with closing(connect()) as conn:
+        conn.execute(
+            """UPDATE sandboxes
+               SET upload_snapshot_id = ?, upload_object = ?, upload_session_url = ?
+               WHERE id = ?""",
+            (snapshot_id, object_name, session_url, sandbox_id),
+        )
+
+
+def set_download_progress(
+    sandbox_id: str,
+    snapshot_id: str | None,
+    object_name: str | None,
+    offset: int | None,
+) -> None:
+    """Records the byte count flushed to disk for the file being downloaded. None clears it."""
+    with closing(connect()) as conn:
+        conn.execute(
+            """UPDATE sandboxes
+               SET download_snapshot_id = ?, download_object = ?, download_offset = ?
+               WHERE id = ?""",
+            (snapshot_id, object_name, offset, sandbox_id),
         )
 
 

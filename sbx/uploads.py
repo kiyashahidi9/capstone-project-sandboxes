@@ -1,18 +1,19 @@
 """Copy each paused sandbox's snapshot to the client's bucket, so it survives losing the VM (Build Plan 7a).
 
-After a pause, start_upload() copies mem, vmstate and rootfs.ext4 to
+After a pause, start_upload() copies vmstate, mem and rootfs.ext4 to
 gs://<SNAPSHOT_BUCKET>/<sandbox_id>/<snapshot_id>/ on a background thread, then writes an
-empty `complete` file last. A restore (7b) only trusts a folder that has `complete`.
+empty `complete` file last. A restore (downloads.py) only trusts a folder that has `complete`.
 
-Before a resume starts the VM, stop_upload() stops the copy and waits until no file is being
-read. The resumed VM writes to rootfs.ext4, so a copy that kept reading would save a disk that
-no longer matches mem. A stopped copy never gets `complete`.
+Each file is sent in chunks. After a chunk, Cloud Storage is asked how many bytes it kept.
+The next chunk starts at that byte. The session address is stored on the sandbox row, so a
+crash can ask the same upload again. No chunk number is stored.
 
-Both are called with the sandbox's lock held (api/lifecycle.py), so a resume can never slip in
-between a pause and the start of its upload. With SNAPSHOT_BUCKET unset (a dev host), both do nothing.
+Before a resume starts the VM, stop_upload() stops the copy and drops the session. The resumed
+VM writes to rootfs.ext4, so a copy that kept reading would save a disk that no longer matches
+mem. A stopped copy never gets `complete`.
 
-When a paused sandbox's local snapshot is gone, restore_from_bucket() downloads the newest folder
-that has `complete` (7b). If the last pause never finished uploading, that's an older pause.
+Called with the sandbox's lock held (api/lifecycle.py). With SNAPSHOT_BUCKET unset (a dev host),
+uploads do nothing.
 """
 from __future__ import annotations
 
@@ -21,12 +22,13 @@ import logging
 import os
 import secrets
 import threading
-import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import BinaryIO
+from urllib.parse import quote
 
 from google.cloud import storage
+from google.resumable_media.requests import ResumableUpload
 
 import host_manager
 from api import db
@@ -38,12 +40,13 @@ logger = logging.getLogger(__name__)
 BUCKET_ENV = "SNAPSHOT_BUCKET"    # in .env, e.g. gs://my-project-sbx-snapshots; unset turns uploads off
 GCS_PREFIX = "gs://"
 COMPLETE_MARKER = "complete"      # written last; its presence means every file in the folder is whole
-UPLOAD_ATTEMPTS = 4               # the first try plus 3 retries (7a); every try starts the file from zero
+UPLOAD_ATTEMPTS = 4               # the first try plus 3 retries; a retry continues the same session
 RETRY_DELAY_SECONDS = 5.0         # pause between tries, cut short if the upload is stopped
 CHUNK_BYTES = 8 * 1024 * 1024     # bytes read and sent per request; a stop waits for at most one read
 SNAPSHOT_ID_TIME_FORMAT = "%Y%m%dT%H%M%SZ"
 SNAPSHOT_ID_RANDOM_BYTES = 2      # random hex after the time, so two pauses in one second get different folders
 PARTIAL_SUFFIX = ".part"          # a download's name until all three files are whole
+UPLOAD_CONTENT_TYPE = "application/octet-stream"
 
 
 class UploadStopped(Exception):
@@ -60,6 +63,30 @@ class UploadJob:
     reading: threading.Lock = field(default_factory=threading.Lock)   # held while a chunk of a file is read
 
 
+class StoppableReader:
+    """Reads a snapshot file for the storage library, refusing once the upload has been told to stop."""
+
+    def __init__(self, file: BinaryIO, job: UploadJob) -> None:
+        """Wraps an open file for one upload job."""
+        self.file = file
+        self.job = job
+
+    def read(self, size: int = -1) -> bytes:
+        """Gives the next bytes of the file, or raises UploadStopped once a stop was asked for."""
+        with self.job.reading:
+            if self.job.stop.is_set():
+                raise UploadStopped
+            return self.file.read(size)
+
+    def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
+        """Moves to a place in the file; the library does this to measure the file and to resend a chunk."""
+        return self.file.seek(offset, whence)
+
+    def tell(self) -> int:
+        """Gives the current place in the file."""
+        return self.file.tell()
+
+
 # The upload under way for each sandbox. Only the job in here may record upload_status, so a
 # stopped thread still finishing a network request can't overwrite what a later pause recorded.
 _jobs: dict[str, UploadJob] = {}
@@ -71,23 +98,31 @@ _jobs_lock = threading.Lock()
 # ---------------------------------------------------------------------------
 
 def start_upload(sandbox_id: str) -> None:
-    """Starts copying a just-paused sandbox's snapshot to the bucket in the background; does nothing if uploads are off."""
+    """Starts copying a paused sandbox's snapshot to the bucket; continues a stored session if one exists."""
     if not bucket_name():
         return
-    job = UploadJob(sandbox_id, new_snapshot_id())
+    row = db.get_sandbox(sandbox_id)
+    if row.upload_snapshot_id and folder_is_complete(sandbox_id, row.upload_snapshot_id):
+        db.set_upload_status(sandbox_id, UploadStatus.DONE)
+        db.set_upload_resume(sandbox_id, None, None, None)
+        return
+    snapshot_id: str = row.upload_snapshot_id or new_snapshot_id()
+    job = UploadJob(sandbox_id, snapshot_id)
     register(job)
+    if snapshot_id != row.upload_snapshot_id:
+        db.set_upload_resume(sandbox_id, snapshot_id, None, None)
     thread = threading.Thread(target=run_upload, args=(job,), name=f"sbx-upload-{sandbox_id}", daemon=True)
     thread.start()
 
 
 def stop_upload(sandbox_id: str) -> None:
-    """Stops the sandbox's upload, if one is under way, and waits until none of its files is being read."""
+    """Stops the sandbox's upload, if one is under way, and forgets its session so a later pause starts fresh."""
     job = cancel_current_job(sandbox_id)
-    if job is None:
-        return
-    with job.reading:
-        pass   # a chunk read already in progress finishes here; every later read raises UploadStopped
-    logger.info("stopped the upload of %s snapshot %s", sandbox_id, job.snapshot_id)
+    if job is not None:
+        with job.reading:
+            pass   # a chunk read already in progress finishes here; every later read raises UploadStopped
+        logger.info("stopped the upload of %s snapshot %s", sandbox_id, job.snapshot_id)
+    db.set_upload_resume(sandbox_id, None, None, None)
 
 
 # ---------------------------------------------------------------------------
@@ -129,7 +164,17 @@ def finish(job: UploadJob, status: UploadStatus) -> None:
     with _jobs_lock:
         if is_current(job):
             db.set_upload_status(job.sandbox_id, status)
+            if status is UploadStatus.DONE:
+                db.set_upload_resume(job.sandbox_id, None, None, None)
             del _jobs[job.sandbox_id]
+
+
+def remember_session(job: UploadJob, filename: str, session_url: str) -> None:
+    """Stores the Cloud Storage session for this file, unless the upload was already stopped."""
+    with _jobs_lock:
+        if job.stop.is_set() or not is_current(job):
+            raise UploadStopped
+        db.set_upload_resume(job.sandbox_id, job.snapshot_id, filename, session_url)
 
 
 # ---------------------------------------------------------------------------
@@ -159,7 +204,7 @@ def upload_snapshot(job: UploadJob) -> None:
 
 
 def upload_with_retries(job: UploadJob, path: str) -> None:
-    """Copies one file to the bucket, starting it again from zero after a failure, a few times at most."""
+    """Copies one file to the bucket, continuing from the bytes Cloud Storage already kept."""
     for attempt in range(1, UPLOAD_ATTEMPTS + 1):
         try:
             send_file(job, path)
@@ -169,7 +214,7 @@ def upload_with_retries(job: UploadJob, path: str) -> None:
         except Exception:
             if attempt == UPLOAD_ATTEMPTS:
                 raise
-            logger.warning("upload of %s failed (try %d of %d); starting it again", path, attempt, UPLOAD_ATTEMPTS)
+            logger.warning("upload of %s failed (try %d of %d); continuing it", path, attempt, UPLOAD_ATTEMPTS)
         wait_before_retry(job)
 
 
@@ -224,12 +269,105 @@ def storage_bucket() -> storage.Bucket:
     return storage.Client().bucket(bucket_name())
 
 
+def stored_size(name: str) -> int | None:
+    """Gives how many bytes the bucket already has of one object, or None when the object is absent."""
+    bucket = storage_bucket()
+    contents = getattr(bucket, "objects", None)
+    if isinstance(contents, dict):
+        data = contents.get(name)
+        return None if data is None else len(data)
+    blob = bucket.blob(name)
+    if not blob.exists():
+        return None
+    blob.reload()
+    return blob.size
+
+
+def folder_is_complete(sandbox_id: str, snapshot_id: str) -> bool:
+    """Checks the snapshot folder has the marker that means every file in it is whole."""
+    return stored_size(object_path(sandbox_id, snapshot_id, COMPLETE_MARKER)) is not None
+
+
 def send_file(job: UploadJob, path: str) -> None:
-    """Sends one file to the bucket, reading it through a reader that refuses once the upload is stopped."""
-    blob = storage_bucket().blob(object_name(job, os.path.basename(path)), chunk_size=CHUNK_BYTES)
-    with open(path, "rb") as file:
-        # retry=None: a failed file starts again from zero in upload_with_retries (7a)
-        blob.upload_from_file(StoppableReader(file, job), size=os.path.getsize(path), retry=None)
+    """Sends one file from the byte Cloud Storage has already kept, skipping it when the copy is already full."""
+    filename: str = os.path.basename(path)
+    name: str = object_path(job.sandbox_id, job.snapshot_id, filename)
+    size: int = os.path.getsize(path)
+    if stored_size(name) == size:
+        return
+    blob = storage_bucket().blob(name, chunk_size=CHUNK_BYTES)
+    if hasattr(blob, "upload_chunk"):
+        send_chunks(job, path, blob, filename, size)
+        return
+    send_gcs(job, path, filename, size)
+
+
+def send_chunks(job: UploadJob, path: str, blob, filename: str, size: int) -> None:
+    """Sends one file through a blob that accepts a chunk and reports how many bytes it kept."""
+    row = db.get_sandbox(job.sandbox_id)
+    session_url: str | None = None
+    if row.upload_snapshot_id == job.snapshot_id and row.upload_object == filename:
+        session_url = row.upload_session_url
+    if not session_url:
+        session_url = blob.session_url()
+    remember_session(job, filename, session_url)
+    begin = getattr(blob, "begin_upload_attempt", None)
+    if begin is not None:
+        begin()
+    offset: int = blob.confirmed_bytes()
+    with open(path, "rb") as handle:
+        while offset < size:
+            handle.seek(offset)
+            with job.reading:
+                if job.stop.is_set():
+                    raise UploadStopped
+                chunk: bytes = handle.read(CHUNK_BYTES)
+            if not chunk:
+                break
+            blob.upload_chunk(offset, chunk)
+            offset = blob.confirmed_bytes()
+    finish_upload = getattr(blob, "finish_upload", None)
+    if finish_upload is not None:
+        finish_upload()
+
+
+def send_gcs(job: UploadJob, path: str, filename: str, size: int) -> None:
+    """Sends one file with a Cloud Storage resumable session, asking after each chunk how far it got."""
+    bucket = storage_bucket()
+    name: str = object_path(job.sandbox_id, job.snapshot_id, filename)
+    upload_url: str = (
+        "https://storage.googleapis.com/upload/storage/v1/b/"
+        f"{quote(bucket.name, safe='')}/o?uploadType=resumable"
+    )
+    row = db.get_sandbox(job.sandbox_id)
+    saved: str | None = None
+    if row.upload_snapshot_id == job.snapshot_id and row.upload_object == filename:
+        saved = row.upload_session_url
+    transport = bucket.client._http
+    with open(path, "rb") as handle:
+        upload = ResumableUpload(upload_url, CHUNK_BYTES)
+        if saved:
+            upload._resumable_url = saved
+            upload._total_bytes = size
+            upload._stream = handle
+            upload.recover(transport)
+        else:
+            upload.initiate(
+                transport, handle, {"name": name}, UPLOAD_CONTENT_TYPE, total_bytes=size,
+            )
+            remember_session(job, filename, upload.resumable_url)
+        while upload.bytes_uploaded < size:
+            if job.stop.is_set():
+                raise UploadStopped
+            handle.seek(upload.bytes_uploaded)
+            upload._stream = handle
+            try:
+                upload.transmit_next_chunk(transport)
+            except Exception:
+                upload.recover(transport)
+                raise
+            if upload.bytes_uploaded < size:
+                upload.recover(transport)
 
 
 def send_complete_marker(job: UploadJob) -> None:
@@ -237,90 +375,6 @@ def send_complete_marker(job: UploadJob) -> None:
     if job.stop.is_set():
         raise UploadStopped
     storage_bucket().blob(object_name(job, COMPLETE_MARKER)).upload_from_string(b"")
-
-
-class StoppableReader:
-    """Reads a snapshot file for the storage library, refusing once the upload has been told to stop."""
-
-    def __init__(self, file: BinaryIO, job: UploadJob) -> None:
-        """Wraps an open file for one upload job."""
-        self.file = file
-        self.job = job
-
-    def read(self, size: int = -1) -> bytes:
-        """Gives the next bytes of the file, or raises UploadStopped once a stop was asked for."""
-        with self.job.reading:
-            if self.job.stop.is_set():
-                raise UploadStopped
-            return self.file.read(size)
-
-    def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
-        """Moves to a place in the file; the library does this to measure the file and to resend a chunk."""
-        return self.file.seek(offset, whence)
-
-    def tell(self) -> int:
-        """Gives the current place in the file."""
-        return self.file.tell()
-
-
-# ---------------------------------------------------------------------------
-# Restoring from the bucket (7b), called by the API with the sandbox's lock held
-# ---------------------------------------------------------------------------
-
-def restore_from_bucket(sandbox_id: str) -> None:
-    """Downloads the sandbox's newest whole snapshot from the bucket; does nothing if there's none."""
-    snapshot_id = newest_complete_snapshot(sandbox_id)
-    if snapshot_id is None:
-        return
-    started = time.monotonic()
-    download_snapshot(sandbox_id, snapshot_id)
-    logger.warning("restored %s from bucket snapshot %s in %.1f s",
-                   sandbox_id, snapshot_id, time.monotonic() - started)
-
-
-def download_snapshot(sandbox_id: str, snapshot_id: str) -> None:
-    """Downloads all three files of one bucket snapshot to where a paused sandbox keeps them."""
-    os.makedirs(host_manager.snapshot_dir(sandbox_id), exist_ok=True)
-    paths = snapshot_files(sandbox_id)
-    for path in paths:
-        download_file(sandbox_id, snapshot_id, path)
-    move_downloads_into_place(paths)
-
-
-def has_complete_copy(sandbox_id: str) -> bool:
-    """Checks whether the bucket holds a whole snapshot of the sandbox, so it can still be restored."""
-    return newest_complete_snapshot(sandbox_id) is not None
-
-
-def newest_complete_snapshot(sandbox_id: str) -> str | None:
-    """Gives the newest of the sandbox's whole bucket copies, or None (always None without a bucket)."""
-    if not bucket_name():
-        return None
-    snapshot_ids = complete_snapshot_ids(sandbox_id)
-    return max(snapshot_ids) if snapshot_ids else None   # names start with the time, so the highest is newest
-
-
-def complete_snapshot_ids(sandbox_id: str) -> list[str]:
-    """Lists the sandbox's bucket folders that hold the complete marker, so every file in them is whole."""
-    prefix = f"{sandbox_id}/"
-    ending = f"/{COMPLETE_MARKER}"
-    return [
-        blob.name.removeprefix(prefix).removesuffix(ending)
-        for blob in storage_bucket().list_blobs(prefix=prefix)
-        if blob.name.endswith(ending)
-    ]
-
-
-def download_file(sandbox_id: str, snapshot_id: str, path: str) -> None:
-    """Downloads one snapshot file next to where it belongs, under a temporary name."""
-    name = object_path(sandbox_id, snapshot_id, os.path.basename(path))
-    storage_bucket().blob(name).download_to_filename(path + PARTIAL_SUFFIX)
-
-
-def move_downloads_into_place(paths: list[str]) -> None:
-    """Gives the downloaded files their real names, only once all of them arrived, so two snapshots never mix."""
-    for path in paths:
-        os.replace(path + PARTIAL_SUFFIX, path)
 
 
 # ---------------------------------------------------------------------------

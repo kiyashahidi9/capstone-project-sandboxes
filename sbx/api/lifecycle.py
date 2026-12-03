@@ -13,6 +13,7 @@ from fastapi import HTTPException
 
 import host_manager
 import locks
+import downloads
 import uploads
 from api import db
 from api.guards import (
@@ -184,7 +185,7 @@ def resume_locked(sandbox_id: str) -> None:
 def restore_if_missing(sandbox_id: str) -> None:
     """Fetches the snapshot from the bucket when the local copy is gone or broken, so resume can still go on."""
     if not snapshot_is_complete(sandbox_id):
-        uploads.restore_from_bucket(sandbox_id)
+        downloads.restore_from_bucket(sandbox_id)
 
 
 def mark_resumed(sandbox_id: str) -> None:

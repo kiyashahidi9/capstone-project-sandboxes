@@ -22,6 +22,14 @@ CREATE TABLE IF NOT EXISTS sandboxes (
     paused_at     INTEGER,            -- unix seconds; NULL unless paused
     upload_status TEXT CHECK (upload_status IN ('pending', 'uploading', 'done', 'failed', 'cancelled'))
                                       -- copy of the latest snapshot to the bucket (uploads.py); NULL if never uploaded
+    upload_snapshot_id   TEXT,        -- bucket folder this pause is filling; NULL when no upload is in progress
+    upload_object        TEXT CHECK (upload_object IN ('vmstate', 'mem', 'rootfs.ext4')),
+                                      -- which local file upload_session_url is reading
+    upload_session_url   TEXT,        -- Cloud Storage address for continuing that file
+    download_snapshot_id TEXT,        -- bucket folder the partial download belongs to; NULL when no download is in progress
+    download_object      TEXT CHECK (download_object IN ('vmstate', 'mem', 'rootfs.ext4')),
+                                      -- which file download_offset counts bytes of
+    download_offset      INTEGER      -- bytes of that file flushed to disk; NULL if no download, 0 if none confirmed yet
 );
 
 -- The whole conversation of each sandbox, user messages included; owned by the API server, never edited.

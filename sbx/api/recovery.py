@@ -8,6 +8,7 @@ import threading
 
 import host_manager
 import locks
+import downloads
 import uploads
 from api import db, lifecycle
 from api.models import SandboxRow, SandboxState, UploadStatus
@@ -42,7 +43,7 @@ def recover_interrupted_changes() -> None:
 def bucket_can_restore(sandbox_id: str) -> bool:
     """Checks whether the bucket can still restore the sandbox; an unreachable bucket counts as yes."""
     try:
-        return uploads.has_complete_copy(sandbox_id)
+        return downloads.has_complete_copy(sandbox_id)
     except Exception:
         logger.exception("couldn't check the bucket for %s; keeping it", sandbox_id)
         return True

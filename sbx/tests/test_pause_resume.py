@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 import locks
 import host_manager
+import downloads
 import uploads
 from api import db, guards, lifecycle, recovery
 from api.main import app
@@ -606,7 +607,7 @@ def test_resume_restores_from_the_bucket_only_when_the_local_snapshot_is_missing
         host.calls.append("restore")
         host.snapshot = True
 
-    monkeypatch.setattr(uploads, "restore_from_bucket", restore)
+    monkeypatch.setattr(downloads, "restore_from_bucket", restore)
     host.snapshot = local_snapshot
     make_sandbox(SandboxState.PAUSED)
 
@@ -622,7 +623,7 @@ def test_a_failed_restore_leaves_the_sandbox_paused(client, host, monkeypatch):
     def failing_restore(sandbox_id):
         raise ConnectionError("bucket unreachable")
 
-    monkeypatch.setattr(uploads, "restore_from_bucket", failing_restore)
+    monkeypatch.setattr(downloads, "restore_from_bucket", failing_restore)
     host.snapshot = False
     host.healthy = False
     make_sandbox(SandboxState.PAUSED)

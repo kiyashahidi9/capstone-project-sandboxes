@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import downloads
 import host_manager
 import uploads
 from api import db, recovery
@@ -65,6 +66,16 @@ class FakeBlob:
     def session_url(self) -> str:
         """Gives the address a later attempt uses to ask about this same upload."""
         return f"https://upload.example/{self.name}"
+
+    def begin_upload_attempt(self) -> None:
+        """Counts one try of this file, and fails it before any chunk if the test asked for that."""
+        self.bucket.attempts.append(self.name)
+        self.bucket.fail_if_asked(self.name)
+
+    def finish_upload(self) -> None:
+        """Publishes the bytes Cloud Storage has kept, once the file is fully committed."""
+        if self.name in self.bucket.buffers:
+            self.bucket.objects[self.name] = self.bucket.buffers[self.name]
 
     def upload_chunk(self, offset: int, data: bytes) -> None:
         """Accepts one chunk of a resumable upload, which may commit fewer bytes than were sent."""
@@ -412,7 +423,7 @@ def test_restore_downloads_the_newest_complete_copy(bucket):
     put_in_bucket(bucket, NEWEST_UNFINISHED, complete=False)
     delete_local_snapshot()
 
-    uploads.restore_from_bucket(ID)
+    downloads.restore_from_bucket(ID)
 
     assert local_contents() == {name: f"{NEWER}:{name}".encode() for name in FILE_NAMES}
     assert partial_files() == []
@@ -423,7 +434,7 @@ def test_restore_does_nothing_without_a_complete_copy(bucket):
     put_in_bucket(bucket, NEWEST_UNFINISHED, complete=False)
     delete_local_snapshot()
 
-    uploads.restore_from_bucket(ID)
+    downloads.restore_from_bucket(ID)
 
     assert set(local_contents().values()) == {None}
 
@@ -434,9 +445,9 @@ def test_restore_does_nothing_without_a_bucket(bucket, monkeypatch):
     monkeypatch.setattr(uploads, "storage_bucket", lambda: pytest.fail("storage was used"))
     delete_local_snapshot()
 
-    uploads.restore_from_bucket(ID)
+    downloads.restore_from_bucket(ID)
 
-    assert not uploads.has_complete_copy(ID)
+    assert not downloads.has_complete_copy(ID)
 
 
 def test_a_failed_download_changes_no_local_file(bucket):
@@ -446,7 +457,7 @@ def test_a_failed_download_changes_no_local_file(bucket):
     bucket.failures_left["mem"] = 1
 
     with pytest.raises(ConnectionError):
-        uploads.restore_from_bucket(ID)
+        downloads.restore_from_bucket(ID)
 
     assert local_contents() == before
 
@@ -454,10 +465,10 @@ def test_a_failed_download_changes_no_local_file(bucket):
 def test_has_complete_copy_needs_the_complete_marker(bucket):
     """Checks only a whole copy counts as something the bucket can restore."""
     put_in_bucket(bucket, NEWEST_UNFINISHED, complete=False)
-    assert not uploads.has_complete_copy(ID)
+    assert not downloads.has_complete_copy(ID)
 
     put_in_bucket(bucket, OLDER)
-    assert uploads.has_complete_copy(ID)
+    assert downloads.has_complete_copy(ID)
 
 
 # ---------------------------------------------------------------------------
@@ -585,7 +596,7 @@ def test_download_refetches_from_the_saved_offset(bucket, monkeypatch):
         part.write(content[:16] + b"X" * 16)
     set_resume(download_snapshot_id=NEWER, download_object="mem", download_offset=16)
 
-    uploads.restore_from_bucket(ID)
+    downloads.restore_from_bucket(ID)
 
     assert open(host_manager.mem_path(ID), "rb").read() == content
     mem_ranges: list[int] = [start for name, start, end in bucket.ranges if name == mem_name]
@@ -603,9 +614,9 @@ def test_download_offset_stays_put_when_the_flush_fails(bucket, monkeypatch):
         """Refuses the flush, as a full disk would."""
         raise OSError("disk full")
 
-    monkeypatch.setattr(uploads.os, "fsync", fail_flush)
+    monkeypatch.setattr(downloads.os, "fsync", fail_flush)
     with pytest.raises(OSError):
-        uploads.restore_from_bucket(ID)
+        downloads.restore_from_bucket(ID)
 
     assert resume_row()["download_offset"] == 0
     assert local_contents() == before
@@ -619,7 +630,7 @@ def test_a_newer_snapshot_drops_the_old_partial_and_its_offset(bucket):
         part.write(b"old-partial")
     set_resume(download_snapshot_id=OLDER, download_object="mem", download_offset=8)
 
-    uploads.restore_from_bucket(ID)
+    downloads.restore_from_bucket(ID)
 
     assert local_contents()["mem"] == f"{NEWER}:mem".encode()
     assert partial_files() == []
