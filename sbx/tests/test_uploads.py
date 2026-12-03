@@ -1,13 +1,15 @@
 import os
+import sqlite3
 import threading
 import time
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
 
 import host_manager
 import uploads
-from api import db
+from api import db, recovery
 from api.models import SandboxState, UploadStatus
 
 
@@ -17,6 +19,14 @@ FAKE_CHUNK_BYTES = 4              # the fake reads this much at a time, so a tes
 FILE_BYTES = 64
 WAIT_SECONDS = 5                  # longest a test waits for the upload thread before failing
 FILE_NAMES = ["vmstate", "mem", "rootfs.ext4"]
+RESUME_COLUMNS = (
+    ("upload_snapshot_id", "TEXT"),
+    ("upload_object", "TEXT"),
+    ("upload_session_url", "TEXT"),
+    ("download_snapshot_id", "TEXT"),
+    ("download_object", "TEXT"),
+    ("download_offset", "INTEGER"),
+)
 
 
 # ---------------------------------------------------------------------------
@@ -35,13 +45,43 @@ class FakeBlob:
         """Reads the whole stream chunk by chunk, failing or waiting first if the test asked for that."""
         self.bucket.attempts.append(self.name)
         self.bucket.fail_if_asked(self.name)
+        start: int = stream.tell()
+        self.bucket.attempt_starts.append((self.name, start))
         data = b""
         while chunk := stream.read(FAKE_CHUNK_BYTES):
             data += chunk
             self.bucket.reads += 1
+            self.bucket.note_chunk(self.name, start + len(data) - len(chunk), chunk)
             self.bucket.wait_at_gate(self.name)
-        assert len(data) == size
-        self.bucket.objects[self.name] = data
+            self.bucket.raise_if_past_fail_after(self.name)
+        assert len(data) == size - start
+        self.bucket.objects[self.name] = self.bucket.buffers[self.name]
+
+    def confirmed_bytes(self) -> int:
+        """Gives the byte count Cloud Storage has actually kept for this upload."""
+        self.bucket.confirm_calls.append(self.name)
+        return self.bucket.committed.get(self.name, 0)
+
+    def session_url(self) -> str:
+        """Gives the address a later attempt uses to ask about this same upload."""
+        return f"https://upload.example/{self.name}"
+
+    def upload_chunk(self, offset: int, data: bytes) -> None:
+        """Accepts one chunk of a resumable upload, which may commit fewer bytes than were sent."""
+        self.bucket.attempt_starts.append((self.name, offset))
+        self.bucket.fail_if_asked(self.name)
+        self.bucket.note_chunk(self.name, offset, data)
+        hold: int = self.bucket.take_hold_back(self.name)
+        self.bucket.committed[self.name] = offset + len(data) - hold
+        self.bucket.reads += 1
+        self.bucket.wait_at_gate(self.name)
+        self.bucket.raise_if_past_fail_after(self.name)
+
+    def download_range(self, start: int, end: int) -> bytes:
+        """Gives the bytes from start through end, inclusive, and records that range."""
+        self.bucket.fail_if_asked(self.name)
+        self.bucket.ranges.append((self.name, start, end))
+        return self.bucket.objects[self.name][start:end + 1]
 
     def upload_from_string(self, data):
         """Stores a small object straight away."""
@@ -65,11 +105,41 @@ class FakeBucket:
         """Starts empty, with no failures and no gate."""
         self.objects = {}
         self.attempts = []
+        self.attempt_starts = []     # (object name, file offset) once per upload attempt or chunk
+        self.chunk_offsets = []      # (object name, offset) for every chunk actually sent
+        self.confirm_calls = []      # object names asked "how many bytes have you kept?"
+        self.buffers = {}            # object name -> bytes sent so far, including a failed attempt
+        self.committed = {}          # object name -> bytes Cloud Storage has kept
+        self.fail_after = {}         # object-name ending -> raise once this many bytes are committed
+        self.hold_back = {}          # object-name ending -> keep this many bytes of the next chunk uncommitted
+        self.ranges = []             # (object name, start, end) inclusive ranges a download asked for
         self.reads = 0
         self.failures_left = {}      # object-name ending -> how many more tries should fail
         self.gate_on = None          # object-name ending whose upload waits at the gate after each chunk
         self.at_gate = threading.Event()
         self.gate = threading.Event()
+
+    def note_chunk(self, name: str, offset: int, data: bytes) -> None:
+        """Stores one sent chunk and treats all of it as committed, until a hold-back says otherwise."""
+        previous: bytes = self.buffers.get(name, b"")
+        self.buffers[name] = previous[:offset] + data
+        self.committed[name] = offset + len(data)
+        self.chunk_offsets.append((name, offset))
+
+    def take_hold_back(self, name: str) -> int:
+        """Gives the bytes to leave uncommitted on this chunk, once, if the test asked for a short confirm."""
+        for ending, hold in list(self.hold_back.items()):
+            if name.endswith(ending):
+                del self.hold_back[ending]
+                return hold
+        return 0
+
+    def raise_if_past_fail_after(self, name: str) -> None:
+        """Raises once this object has committed the number of bytes the test set, then forgets that limit."""
+        for ending, limit in list(self.fail_after.items()):
+            if name.endswith(ending) and self.committed.get(name, 0) >= limit:
+                del self.fail_after[ending]
+                raise ConnectionError("fake network error")
 
     def blob(self, name, chunk_size=None):
         """Gives a fake object with the given name."""
@@ -103,6 +173,7 @@ def bucket(tmp_path, monkeypatch):
     monkeypatch.setattr(uploads, "storage_bucket", lambda: fake)
     monkeypatch.setattr(uploads, "_jobs", {})
     db.create_tables()
+    ensure_resume_columns()
     db.insert_sandbox(ID)
     db.set_state(ID, SandboxState.PAUSED)
     write_snapshot_files()
@@ -133,6 +204,33 @@ def wait_for_upload_status(status):
 def object_endings(fake):
     """Lists the file names stored in the fake bucket, without their folder."""
     return sorted(name.rsplit("/", 1)[-1] for name in fake.objects)
+
+
+def ensure_resume_columns() -> None:
+    """Adds the resume columns to this test's database when the production schema does not have them yet."""
+    with closing(db.connect()) as conn:
+        have: set[str] = {row["name"] for row in conn.execute("PRAGMA table_info(sandboxes)")}
+        for name, kind in RESUME_COLUMNS:
+            if name not in have:
+                conn.execute(f"ALTER TABLE sandboxes ADD COLUMN {name} {kind}")
+
+
+def resume_row() -> sqlite3.Row:
+    """Gives the sandbox's upload session and download offset, straight from the database."""
+    with closing(db.connect()) as conn:
+        return conn.execute(
+            """SELECT upload_snapshot_id, upload_object, upload_session_url,
+                      download_snapshot_id, download_object, download_offset
+               FROM sandboxes WHERE id = ?""",
+            (ID,),
+        ).fetchone()
+
+
+def set_resume(**fields: str | int | None) -> None:
+    """Writes the resume columns a crash would have left behind."""
+    assignments: str = ", ".join(f"{name} = ?" for name in fields)
+    with closing(db.connect()) as conn:
+        conn.execute(f"UPDATE sandboxes SET {assignments} WHERE id = ?", (*fields.values(), ID))
 
 
 # ---------------------------------------------------------------------------
@@ -389,3 +487,142 @@ def test_delete_bucket_copies_does_nothing_without_a_bucket(monkeypatch):
 def test_unit_tests_never_point_at_a_real_bucket():
     """Checks no test can upload to the host's real bucket, even when the host's .env sets SNAPSHOT_BUCKET."""
     assert uploads.bucket_name() == ""
+
+
+# ---------------------------------------------------------------------------
+# Resuming a transfer after a crash or a lost response
+# ---------------------------------------------------------------------------
+
+STORED_SNAP = "20261118T153012Z-a3f9"
+
+
+def test_a_failed_upload_continues_from_the_confirmed_byte(bucket):
+    """Checks a retry sends only the bytes Cloud Storage does not already have."""
+    bucket.fail_after["/mem"] = 16
+    uploads.start_upload(ID)
+    wait_for_upload_status(UploadStatus.DONE)
+
+    offsets: list[int] = [offset for name, offset in bucket.chunk_offsets if name.endswith("/mem")]
+    assert offsets.count(0) == 1
+    assert any(name.endswith("/mem") for name in bucket.confirm_calls)
+    stored: bytes = next(data for name, data in bucket.objects.items() if name.endswith("/mem"))
+    assert stored == open(host_manager.mem_path(ID), "rb").read()
+
+
+def test_a_short_confirm_is_sent_again_from_the_reported_byte(bucket, monkeypatch):
+    """Checks a chunk Cloud Storage only partly kept is sent again from the byte it reports."""
+    monkeypatch.setattr(uploads, "CHUNK_BYTES", 16)
+    bucket.hold_back["/mem"] = 4
+    uploads.start_upload(ID)
+    wait_for_upload_status(UploadStatus.DONE)
+
+    offsets: list[int] = [offset for name, offset in bucket.chunk_offsets if name.endswith("/mem")]
+    assert offsets[1] == 12
+    assert any(name.endswith("/mem") for name in bucket.confirm_calls)
+
+
+def test_startup_marks_done_when_the_stored_folder_is_already_complete(bucket):
+    """Checks a lost success response does not upload the snapshot a second time."""
+    put_in_bucket(bucket, STORED_SNAP)
+    set_resume(upload_snapshot_id=STORED_SNAP)
+    db.set_upload_status(ID, UploadStatus.UPLOADING)
+    before: dict[str, bytes] = dict(bucket.objects)
+
+    recovery.restart_unfinished_uploads()
+    wait_for_upload_status(UploadStatus.DONE)
+
+    assert bucket.objects == before
+
+
+def test_startup_skips_a_file_the_bucket_already_has_in_full(bucket):
+    """Checks startup sends only the files the stored folder does not already have."""
+    snap_vmstate: str = f"{ID}/{STORED_SNAP}/vmstate"
+    bucket.objects[snap_vmstate] = open(host_manager.vmstate_path(ID), "rb").read()
+    set_resume(upload_snapshot_id=STORED_SNAP, upload_object="vmstate")
+    db.set_upload_status(ID, UploadStatus.UPLOADING)
+
+    recovery.restart_unfinished_uploads()
+    wait_for_upload_status(UploadStatus.DONE)
+
+    assert not any(name.endswith("/vmstate") for name in bucket.attempts)
+    assert f"{ID}/{STORED_SNAP}/mem" in bucket.objects
+    assert f"{ID}/{STORED_SNAP}/{uploads.COMPLETE_MARKER}" in bucket.objects
+
+
+def test_cancel_clears_the_session_and_the_next_pause_uses_a_new_folder(bucket):
+    """Checks a resume drops the upload address, and the next pause does not continue it."""
+    bucket.gate_on = "/mem"
+    uploads.start_upload(ID)
+    assert bucket.at_gate.wait(WAIT_SECONDS)
+    started = resume_row()
+    assert started["upload_snapshot_id"]
+    assert started["upload_object"] == "mem"
+    assert started["upload_session_url"]
+
+    uploads.stop_upload(ID)
+    bucket.gate.set()
+    time.sleep(0.05)
+    cleared = resume_row()
+    assert cleared["upload_snapshot_id"] is None
+    assert cleared["upload_object"] is None
+    assert cleared["upload_session_url"] is None
+
+    uploads.start_upload(ID)
+    wait_for_upload_status(UploadStatus.DONE)
+    finished: set[str] = {name.rsplit("/", 1)[0] for name in bucket.objects if name.endswith("/" + uploads.COMPLETE_MARKER)}
+    assert len(finished) == 1
+    assert started["upload_snapshot_id"] not in next(iter(finished))
+
+
+def test_download_refetches_from_the_saved_offset(bucket, monkeypatch):
+    """Checks bytes flushed after the saved offset are dropped and fetched again."""
+    monkeypatch.setattr(uploads, "CHUNK_BYTES", 16)
+    put_in_bucket(bucket, NEWER)
+    mem_name: str = f"{ID}/{NEWER}/mem"
+    content: bytes = b"m" * 64
+    bucket.objects[mem_name] = content
+    with open(host_manager.mem_path(ID) + uploads.PARTIAL_SUFFIX, "wb") as part:
+        part.write(content[:16] + b"X" * 16)
+    set_resume(download_snapshot_id=NEWER, download_object="mem", download_offset=16)
+
+    uploads.restore_from_bucket(ID)
+
+    assert open(host_manager.mem_path(ID), "rb").read() == content
+    mem_ranges: list[int] = [start for name, start, end in bucket.ranges if name == mem_name]
+    assert mem_ranges[0] == 16
+    assert all(start >= 16 for start in mem_ranges)
+
+
+def test_download_offset_stays_put_when_the_flush_fails(bucket, monkeypatch):
+    """Checks a chunk that never reached disk does not move the saved offset."""
+    put_in_bucket(bucket, NEWER)
+    set_resume(download_snapshot_id=NEWER, download_object="vmstate", download_offset=0)
+    before: dict[str, bytes | None] = local_contents()
+
+    def fail_flush(fd: int) -> None:
+        """Refuses the flush, as a full disk would."""
+        raise OSError("disk full")
+
+    monkeypatch.setattr(uploads.os, "fsync", fail_flush)
+    with pytest.raises(OSError):
+        uploads.restore_from_bucket(ID)
+
+    assert resume_row()["download_offset"] == 0
+    assert local_contents() == before
+
+
+def test_a_newer_snapshot_drops_the_old_partial_and_its_offset(bucket):
+    """Checks a newer finished snapshot is not appended onto an older partial."""
+    put_in_bucket(bucket, OLDER)
+    put_in_bucket(bucket, NEWER)
+    with open(host_manager.mem_path(ID) + uploads.PARTIAL_SUFFIX, "wb") as part:
+        part.write(b"old-partial")
+    set_resume(download_snapshot_id=OLDER, download_object="mem", download_offset=8)
+
+    uploads.restore_from_bucket(ID)
+
+    assert local_contents()["mem"] == f"{NEWER}:mem".encode()
+    assert partial_files() == []
+    assert resume_row()["download_snapshot_id"] != OLDER
+    mem_ranges: list[int] = [start for name, start, end in bucket.ranges if name.endswith("/mem")]
+    assert mem_ranges[0] == 0
