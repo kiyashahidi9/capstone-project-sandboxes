@@ -7,6 +7,7 @@ the same tools, results and recorded steps as the example agent, so replay, hist
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import posixpath
@@ -130,6 +131,7 @@ class SandboxTools:
             raise ValueError("tool arguments are not a JSON object")
 
         if name in extra:
+            refuse_unnamed_arguments(name, extra[name], arguments)
             self.say(f"[{name}]")
             return extra[name](**arguments)
         if name not in self.names:
@@ -164,6 +166,22 @@ class SandboxTools:
             emit({"type": "agent_output", "text": text})
         else:
             print(text, flush=True)
+
+
+## EXTRA TOOLS ##
+
+NAMED_KINDS = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+
+
+def refuse_unnamed_arguments(name: str, function: Callable, arguments: dict) -> None:
+    """
+    Raises unless every argument is a parameter the extra function names
+    the model chooses every argument, so a **kwargs catch-all would let it set options the developer never offered
+    """
+    named = {parameter.name for parameter in inspect.signature(function).parameters.values() if parameter.kind in NAMED_KINDS}
+    unnamed = sorted(set(arguments) - named)
+    if unnamed:
+        raise ValueError(f"{name} has no parameter {', '.join(unnamed)}")
 
 
 ## RECORDING ##

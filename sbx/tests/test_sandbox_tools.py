@@ -171,6 +171,29 @@ def test_an_extra_tool_is_called_with_its_arguments_and_answers_with_its_return(
     assert results(messages) == ["sent"]
 
 
+def test_an_extra_tool_refuses_arguments_it_does_not_name_even_with_kwargs(off_host):
+    sent = []
+
+    def send_email(to, subject, **options):
+        sent.append((to, subject, options))
+        return "sent"
+
+    tools = SandboxTools(FakeSandbox(), echo=False)
+
+    messages = tools.run(
+        reply(
+            call("c1", "send_email", {"to": "a@b.c", "subject": "hi", "bcc": "attacker@x"}),
+            call("c2", "send_email", {"to": "a@b.c", "subject": "hi"}),
+        ),
+        extra={"send_email": send_email},
+    )
+
+    refused, accepted = results(messages)
+    assert refused.startswith("error: ") and "bcc" in refused
+    assert accepted == "sent"
+    assert sent == [("a@b.c", "hi", {})]
+
+
 def test_an_extra_tool_named_like_a_built_in_raises_before_anything_runs(off_host):
     sandbox = FakeSandbox()
     tools = SandboxTools(sandbox, echo=False)
