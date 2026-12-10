@@ -72,7 +72,7 @@ def load_events(sandbox_id: str) -> list[AgentEvent]:
         if kind is None:
             continue
         events.append(AgentEvent(
-            event_id=f"{sandbox_id}:{stored.seq}",
+            event_id=f"{sandbox_id}:{stored.seq:010d}",   # zero-padded: events in one second sort by id, so 9 must come before 10
             timestamp=datetime.fromtimestamp(stored.at, timezone.utc),
             event_type=kind,
             data=stored.data,

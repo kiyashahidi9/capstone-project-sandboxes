@@ -1,6 +1,6 @@
 # Agent path acceptance test
 
-A person who didn't write the code runs this by hand on a host set up with `install.sh`. Every step must pass. For a full from-scratch run (install, SDK, stream, bucket, reboot), use `sbx/Track C car end-to-end test - new client from scratch on GCP.md` instead.
+A person who didn't write the code runs this by hand on a host set up with `install.sh`. Every step must pass.
 
 The agent runs **on the host**: the laptop only runs a thin chat app, and the VM runs both the API (as the `sbx-api` service) and the agent.
 

@@ -93,6 +93,29 @@ def test_an_open_tool_stays_working(tmp_path, monkeypatch):
     assert found.activity is Activity.WORKING
 
 
+def test_a_fast_tool_across_seq_9_and_10_is_closed(tmp_path, monkeypatch):
+    """Events in one second keep seq order past 9 -> 10, so a tool that finished doesn't look open."""
+    temp_db(tmp_path, monkeypatch)
+    monkeypatch.setattr(host_manager, "read_cpu_usage_usec", lambda sandbox_id: None)
+    monkeypatch.setattr(db, "now", lambda: 1_800_000_000)   # every event in the same second
+    db.insert_sandbox(ID)
+    db.set_state(ID, SandboxState.RUNNING)
+    db.append_event(ID, EventType.USER_MESSAGE, {"text": "write two files and run the test"})
+    db.append_event(ID, EventType.TURN_STARTED, {})
+    for call in ("call_1", "call_2"):                        # seq 3-8
+        db.append_event(ID, EventType.LLM_REQUEST, {})
+        db.append_event(ID, EventType.TOOL_STARTED, {"tool_call_id": call, "name": "write_file"})
+        db.append_event(ID, EventType.TOOL_COMPLETED, {"tool_call_id": call})
+    assert db.append_event(ID, EventType.TOOL_STARTED, {"tool_call_id": "call_3", "name": "run_command"}) == 9
+    assert db.append_event(ID, EventType.TOOL_COMPLETED, {"tool_call_id": "call_3"}) == 10
+    db.append_event(ID, EventType.TURN_FINISHED, {})
+
+    found = judge_sandbox(SampleMemory(), ID, datetime.fromtimestamp(1_800_000_030, UTC))
+
+    assert found is not None
+    assert found.activity is Activity.IDLE
+
+
 def test_a_destroyed_sandbox_is_skipped(tmp_path, monkeypatch):
     temp_db(tmp_path, monkeypatch)
     monkeypatch.setattr(host_manager, "read_cpu_usage_usec", lambda sandbox_id: None)

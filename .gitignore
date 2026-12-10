@@ -14,3 +14,6 @@
 __pycache__
 .venv
 .DS_Store
+
+# Performance tooling for the case study, kept locally only
+/sbx/perf/
