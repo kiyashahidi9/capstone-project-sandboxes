@@ -88,7 +88,7 @@ The steps are stored so a run can be inspected. Replay walks these rows in order
 
 ## Using `@agent`
 
-In Python, `@agent` does all of the above for you. Write one function and run the file as your agent command:
+In Python, `@agent` handles the turn for you: reading stdin and `SANDBOX_HISTORY`, attaching the sandbox, printing your result line, and the exit code. It doesn't print steps (`llm_request`, `llm_response`, `tool_started`, `tool_completed`) yet, so print those yourself as described above if you want them recorded. Write one function and run the file as your agent command:
 
 ```python
 from penguinbox import agent, ask
@@ -104,7 +104,7 @@ def handle(message, history, sandbox):
 - `message` is stdin with surrounding whitespace stripped. An empty message fails the turn before `handle` runs.
 - `history` is `chat_from_events` of `SANDBOX_HISTORY`, or `[]` when there is none.
 - `sandbox` is `Sandbox.from_env()`.
-- Return text to send one `agent_output` (line breaks kept), `ask(text)` to ask a question, or `None` to send nothing. Anything else, or a raise, fails the turn with the error or traceback on stderr.
+- Return text to send one `agent_output` (line breaks kept), `ask(text)` to ask a question, or `None` to send nothing. Anything else, or a raise (including `sys.exit()`), fails the turn with the error or traceback on stderr.
 - `print()` works as above, and stdout is line-buffered, so each line shows up as it happens.
 
 The turn runs when Python applies the decorator, so put the `@agent` function last in the file: anything defined below it doesn't exist yet. Importing the file runs no turn, and `handle` stays a plain function. Run outside a turn the runner started (no `SANDBOX_TOKEN`), the file exits with an error telling you to use `penguinbox dev` or deploy.
