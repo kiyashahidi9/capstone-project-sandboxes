@@ -29,15 +29,15 @@ def recording_model_calls() -> Iterator[None]:
         return
 
     sync_create, async_create = Completions.create, AsyncCompletions.create
-    Completions.create = recording_sync(sync_create)
-    AsyncCompletions.create = recording_async(async_create)
+    Completions.create = wrap_sync_create(sync_create)
+    AsyncCompletions.create = wrap_async_create(async_create)
     try:
         yield
     finally:
         Completions.create, AsyncCompletions.create = sync_create, async_create
 
 
-def recording_sync(create):
+def wrap_sync_create(create):
     """`create` that records its request first."""
     @functools.wraps(create)
     def create_and_record(self, *args, **kwargs):
@@ -47,7 +47,7 @@ def recording_sync(create):
     return create_and_record
 
 
-def recording_async(create):
+def wrap_async_create(create):
     """Async `create` that records its request first."""
     @functools.wraps(create)
     async def create_and_record(self, *args, **kwargs):
