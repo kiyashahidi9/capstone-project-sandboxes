@@ -290,6 +290,14 @@ def test_on_the_host_a_text_reply_is_recorded_as_text(on_host, capsys):
     assert printed(capsys) == [{"type": "llm_response", "text": "All done."}]
 
 
+def test_on_the_host_a_refusal_is_recorded_as_the_reply_text(on_host, capsys):
+    refusal = ChatCompletionMessage(role="assistant", content=None, refusal="I can't help with that.")
+
+    SandboxTools(FakeSandbox(), echo=False).run(refusal)
+
+    assert printed(capsys) == [{"type": "llm_response", "text": "I can't help with that."}]
+
+
 def test_on_the_host_arguments_that_dont_parse_are_recorded_as_sent(on_host, capsys):
     SandboxTools(FakeSandbox(), echo=False).run(reply(call("c1", "read_file", "{not json")))
 

@@ -109,7 +109,7 @@ class SandboxTools:
         if clash:
             raise ValueError(f"extra tools can't reuse a built-in tool's name: {', '.join(clash)}")
 
-        content = field(reply, "content")
+        content = field(reply, "content") or field(reply, "refusal")
         calls = [call_record(call) for call in field(reply, "tool_calls") or []]
         record_reply(content, calls)
 
