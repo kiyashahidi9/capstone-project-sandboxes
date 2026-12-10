@@ -70,12 +70,10 @@ def readable_twice(arguments: dict) -> dict:
 def record_request(arguments: dict) -> None:
     """Prints the llm_request for one call's keyword arguments; a failure goes to stderr so the call still goes ahead."""
     try:
-        event = request_event(arguments)
+        emit(request_event(arguments))
     except Exception:
         print("penguinbox couldn't record this llm_request; the model call goes ahead:", file=sys.stderr)
         traceback.print_exc()
-        return
-    emit(event)
 
 
 def request_event(arguments: dict) -> dict:

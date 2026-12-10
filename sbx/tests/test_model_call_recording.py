@@ -265,6 +265,28 @@ return client.chat.completions.create(model="m", messages=messages).choices[0].m
     assert lines(result)[-1] == {"type": "agent_output", "text": "hi"}
 
 
+def test_a_record_that_fails_to_print_goes_to_stderr_and_the_call_still_goes_ahead(tmp_path):
+    path = agent_file(tmp_path, """
+class RefusesRecords:
+    def __init__(self, stream):
+        self.stream = stream
+    def write(self, text):
+        if "llm_request" in text:
+            raise OSError("stdout refused the record")
+        return self.stream.write(text)
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+sys.stdout = RefusesRecords(sys.stdout)
+return client.chat.completions.create(model="m", messages=[{"role": "user", "content": message}]).choices[0].message.content
+""")
+    result = run(path)
+
+    assert result.returncode == 0, result.stderr
+    assert "stdout refused the record" in result.stderr
+    assert len(sent(tmp_path)) == 1
+    assert lines(result)[-1] == {"type": "agent_output", "text": "hi"}
+
+
 ## WHEN NOTHING IS RECORDED ##
 
 # patched means create's code no longer comes from openai's own source
