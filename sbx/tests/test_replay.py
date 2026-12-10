@@ -184,3 +184,136 @@ def test_replay_endpoint(tmp_path):
     [step] = found.json()["steps"]
     assert (step["model"], step["matches_record"], step["response"]) == ("gpt-4.1", True, {"text": "hello"})
     assert missing.status_code == 404
+
+
+## AN AGENT WRITTEN LIKE THE QUICKSTART TEMPLATE ##
+
+# @agent, sandbox.tools() and a plain OpenAI client; its model calls are recorded by penguinbox, not by the agent
+# the fake model answers over HTTP like OpenAI, logs each message list it gets, and never answers a message saying "hang"
+TEMPLATE_AGENT = r'''
+import json
+import httpx
+from openai import OpenAI
+from penguinbox import Sandbox, agent
+
+LOG = __LOG__
+
+
+def reply(messages):
+    """Step 1 of a turn calls a tool (write for 'write ...', run otherwise); step 2 answers in text."""
+    last_user = max(i for i, m in enumerate(messages) if m["role"] == "user")
+    if "hang" in messages[last_user]["content"]:
+        raise httpx.ConnectError("the model never answered")
+    if any(m["role"] == "assistant" for m in messages[last_user:]):
+        return {"role": "assistant", "content": "done"}
+
+    if "write" in messages[last_user]["content"]:
+        name, arguments = "write_file", {"path": "hello.py", "content": "print('hi')"}
+    else:
+        name, arguments = "run_command", {"cmd": "python hello.py"}
+    # compact arguments, as OpenAI writes them
+    call = {"id": "call_" + str(len(messages)), "type": "function",
+            "function": {"name": name, "arguments": json.dumps(arguments, separators=(",", ":"))}}
+    return {"role": "assistant", "content": None, "tool_calls": [call]}
+
+
+def answer(request):
+    messages = json.loads(request.content)["messages"]
+    with open(LOG, "a", encoding="utf-8") as file:
+        file.write(json.dumps(messages) + "\n")
+    message = reply(messages)
+    return httpx.Response(200, json={"id": "c", "object": "chat.completion", "created": 1, "model": "gpt-4.1",
+                                     "choices": [{"index": 0, "finish_reason": "stop", "message": message}]})
+
+
+Sandbox.exec = lambda self, cmd, cwd=None, background=False: {"exit_code": 0, "stdout": "hi\n", "stderr": "", "timed_out": False}
+Sandbox.write_file = lambda self, path, content: None
+
+client = OpenAI(api_key="k", base_url="http://model.test/v1", max_retries=0,
+                http_client=httpx.Client(transport=httpx.MockTransport(answer)))
+
+SYSTEM = "You are a coding agent. Use the tools to do the work in the sandbox."
+
+
+@agent
+def handle(message, history, sandbox):
+    messages = [{"role": "system", "content": SYSTEM}, *history, {"role": "user", "content": message}]
+    tools = sandbox.tools()
+
+    while True:
+        response = client.chat.completions.create(model="gpt-4.1", messages=messages, tools=tools.schemas)
+        reply = response.choices[0].message
+        messages.append(reply)
+        results = tools.run(reply)
+        if not results:
+            return reply.content
+        messages += results
+'''
+
+
+def parsed_arguments(messages: list[dict]) -> list[dict]:
+    """Messages with tool-call arguments parsed: history rebuilds them as json.dumps text, OpenAI sends them compact."""
+    messages = json.loads(json.dumps(messages))
+    for message in messages:
+        for call in message.get("tool_calls") or []:
+            call["function"]["arguments"] = json.loads(call["function"]["arguments"])
+    return messages
+
+
+@pytest.fixture
+def template_log(tmp_path, monkeypatch) -> Path:
+    """Makes the template-style agent the AGENT_CMD; gives the file its fake model logs to."""
+    log = tmp_path / "template_model_calls.jsonl"
+    script = tmp_path / "template_agent" / "agent.py"
+    script.parent.mkdir()
+    script.write_text(TEMPLATE_AGENT.replace("__LOG__", repr(str(log))))
+    monkeypatch.setenv("AGENT_CMD", shlex.join([sys.executable, str(script)]))
+    return log
+
+
+def test_a_template_agent_is_replayed_from_what_penguinbox_recorded(template_log):
+    run_message("write hello.py")
+    run_message("now run it")
+
+    sent = [json.loads(line) for line in template_log.read_text(encoding="utf-8").splitlines()]
+    events = db.list_events(SANDBOX_ID)
+    steps = observability.replay_turn(events, 1) + observability.replay_turn(events, 2)
+
+    assert len(sent) == len(steps) == 4
+    for step, messages in zip(steps, sent):
+        assert parsed_arguments(step.messages) == parsed_arguments(messages)
+        assert step.matches_record is True
+        assert step.model == "gpt-4.1"
+
+    # every request is answered before the next one
+    kinds = [event.type for event in events if event.type in (EventType.LLM_REQUEST, EventType.LLM_RESPONSE)]
+    assert kinds == [EventType.LLM_REQUEST, EventType.LLM_RESPONSE] * 4
+
+    first, second = observability.replay_turn(events, 2)
+    assert first.response["tool_calls"][0]["arguments"] == {"cmd": "python hello.py"}
+    [tool] = first.tools
+    assert (tool.name, tool.finished, tool.result["stdout"]) == ("run_command", True, "hi\n")
+    assert second.response == {"text": "done"}
+
+
+def test_a_template_agents_next_turn_history_has_the_tool_calls_and_results(template_log):
+    run_message("write hello.py")
+    run_message("now run it")
+
+    first_step_of_turn_2 = observability.replay_turn(db.list_events(SANDBOX_ID), 2)[0]
+
+    roles = [message["role"] for message in first_step_of_turn_2.messages]
+    assert roles == ["system", "user", "assistant", "tool", "assistant", "user"]
+    assert first_step_of_turn_2.messages[2]["tool_calls"][0]["function"]["name"] == "write_file"
+
+
+def test_a_template_agents_model_call_that_never_answered_is_the_unfinished_step(template_log):
+    run_message("write hello.py")
+    run_message("hang")
+
+    events = db.list_events(SANDBOX_ID)
+    turn = observability.summarize_turns(events, agent_working=False, now=events[-1].at)[1]
+
+    assert turn.unfinished_step is not None
+    assert turn.unfinished_step.type == EventType.LLM_REQUEST
+    assert turn.unfinished_step.data["messages"][-1] == {"role": "user", "content": "hang"}

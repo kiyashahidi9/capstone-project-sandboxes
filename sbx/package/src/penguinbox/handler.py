@@ -14,6 +14,7 @@ import traceback
 from typing import Callable
 
 from penguinbox.history import chat_from_events
+from penguinbox.recording import recording_model_calls
 from penguinbox.sandbox import Sandbox
 
 
@@ -104,7 +105,8 @@ def run_turn(handle: Handler) -> int:
         return EXIT_FAILED
 
     try:
-        result = handle(message, history, Sandbox.from_env())
+        with recording_model_calls():
+            result = handle(message, history, Sandbox.from_env())
     except (Exception, SystemExit):   # KeyboardInterrupt still stops the process as usual
         traceback.print_exc()
         return EXIT_FAILED

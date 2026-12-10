@@ -88,7 +88,7 @@ The steps are stored so a run can be inspected. Replay walks these rows in order
 
 ## Using `@agent`
 
-In Python, `@agent` handles the turn for you: reading stdin and `SANDBOX_HISTORY`, attaching the sandbox, printing your result line, and the exit code. It doesn't print steps (`llm_request`, `llm_response`, `tool_started`, `tool_completed`) yet, so print those yourself as described above if you want them recorded. Write one function and run the file as your agent command:
+In Python, `@agent` handles the turn for you: reading stdin and `SANDBOX_HISTORY`, attaching the sandbox, printing your result line, and the exit code. Write one function and run the file as your agent command:
 
 ```python
 from penguinbox import agent, ask
@@ -108,6 +108,13 @@ def handle(message, history, sandbox):
 - `print()` works as above, and stdout is line-buffered, so each line shows up as it happens.
 
 The turn runs when Python applies the decorator, so put the `@agent` function last in the file: anything defined below it doesn't exist yet. Importing the file runs no turn, and `handle` stays a plain function. Run outside a turn the runner started (no `SANDBOX_TOKEN`), the file exits with an error telling you to use `penguinbox dev` or deploy.
+
+Steps are recorded for you when you use the OpenAI Python client:
+
+- During the turn, every `client.chat.completions.create` call, sync or async, prints its `llm_request` before the request is sent. The messages are written in the shape `history` uses, so replay can check the record against its rebuild. The call, its arguments and its response are left untouched, streaming included. If the record can't be built, the reason goes to stderr and the call still goes ahead.
+- `sandbox.tools().run(reply)` prints the reply's `llm_response` and each tool's `tool_started` and `tool_completed`.
+
+So an `@agent` function must not print its own `llm_request` lines: each model call would be recorded twice and replay would show an extra step. Calls made another way (the Anthropic client, raw HTTP, another language) are not recorded; print their steps yourself as described above. A file without `@agent`, like the example agent, records nothing automatically.
 
 ## Example
 
