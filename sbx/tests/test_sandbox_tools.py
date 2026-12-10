@@ -229,6 +229,17 @@ def test_an_extra_result_json_cant_encode_is_sent_as_text_and_the_next_call_stil
     assert completed == results(messages)
 
 
+def test_sys_exit_in_an_extra_tool_is_an_error_and_the_call_is_completed(on_host, capsys):
+    import sys
+
+    tools = SandboxTools(FakeSandbox(), echo=False)
+
+    messages = tools.run(reply(call("c1", "cli", {})), extra={"cli": lambda: sys.exit(2)})
+
+    assert results(messages) == ["error: 2"]
+    assert [step["type"] for step in printed(capsys)] == ["llm_response", "tool_started", "tool_completed"]
+
+
 def test_a_reply_without_tool_calls_runs_nothing(off_host):
     sandbox = FakeSandbox()
 

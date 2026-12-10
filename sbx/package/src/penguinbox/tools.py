@@ -118,7 +118,7 @@ class SandboxTools:
             record({"type": "tool_started", **call})
             try:
                 result = json_safe(self.run_call(call["name"], call["arguments"], extra))
-            except Exception as error:
+            except (Exception, SystemExit) as error:   # a call left without tool_completed reads as still working
                 result = f"error: {error}"
             record({"type": "tool_completed", "tool_call_id": call["tool_call_id"], "result": result})
             messages.append(tool_message(call["tool_call_id"], result))
