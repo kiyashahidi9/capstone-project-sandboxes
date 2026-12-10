@@ -36,7 +36,6 @@ DEFAULT_VM = "sbx-node-1"
 DEFAULT_ZONE = "us-east1-b"
 VM_USER = "sbx"
 HOST_ENV_FILE = "/home/sbx/capstone-project-sandboxes/.env"
-LOCAL_API = "http://localhost:8000"   # the host's API through the SSH tunnel
 
 
 ## THE COMMAND ##
@@ -70,15 +69,16 @@ def run_install(args: argparse.Namespace) -> int:
     if code != 0:
         return code
 
-    vm, zone = os.environ.get("VM_NAME") or DEFAULT_VM, os.environ.get("ZONE") or DEFAULT_ZONE
+    vm = os.environ.get("VM_NAME") or DEFAULT_VM
+    zone = os.environ.get("ZONE") or DEFAULT_ZONE
     try:
         project = gcloud_output(["config", "get-value", "project"])
         admin_key = host_admin_key(vm, zone)
+        config.save({"api": config.DEFAULT_API, "admin_key": admin_key, "vm": vm, "zone": zone, "project": project})
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         print(f"The host is set up, but its settings couldn't be saved: {failure_text(error)}", file=sys.stderr)
         return EXIT_FAILED
 
-    config.save({"api": LOCAL_API, "admin_key": admin_key, "vm": vm, "zone": zone, "project": project})
     print(f"\nSaved the host's address and admin key in {config.config_file()} (only you can read it).")
     print("Next: create an agent with   penguinbox init my-bot")
     return EXIT_OK
@@ -110,6 +110,8 @@ def failure_text(error: Exception) -> str:
     """One line saying why a step failed: gcloud's own error when it has one."""
     if isinstance(error, subprocess.CalledProcessError) and error.stderr:
         return error.stderr.strip().splitlines()[-1]
+    if isinstance(error, OSError) and error.strerror:
+        return f"{error.strerror}: {error.filename}" if error.filename else error.strerror
     return str(error)
 
 

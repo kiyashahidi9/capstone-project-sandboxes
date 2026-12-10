@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # install.sh - set up a sandbox host in your own Google Cloud project (Build Plan 6a)
 #
-# Runs on YOUR computer, unlike the other scripts here, which run on the host.
+# Runs on YOUR computer, unlike the scripts in sbx/scripts/, which run on the host. From a clone, sbx/scripts/install.sh runs this file.
 # Log in and pick your project first, then:   sbx/scripts/install.sh
 # `penguinbox install` runs this same script with --tag v<package version>, so the VM gets that release instead.
 # To install your own agent instead of the example:   sbx/scripts/install.sh --agent ~/my-bot [--cmd "python -m mybot"]
@@ -233,11 +233,19 @@ laptop_commit() {
   git -C "$SCRIPT_DIR" rev-parse HEAD
 }
 
-# Stops unless the tag to install is on GitHub, before anything is created.
+# Stops unless the tag to install is on GitHub, before anything is created; without git here, the VM's checkout checks it instead.
 require_tag() {
-  command -v git >/dev/null || die "install git: https://git-scm.com/downloads"
+  if ! command -v git >/dev/null; then
+    echo "    git isn't installed here, so the VM checks that $TAG exists when it fetches it"
+    return
+  fi
   git ls-remote --exit-code --tags "$REPO_URL" "refs/tags/$TAG" >/dev/null \
     || die "tag $TAG isn't in $REPO_URL (or GitHub couldn't be reached), so there's nothing to install. Nothing was changed."
+}
+
+# Gives the command that reruns this installer, for hints: the bundled script's path when penguinbox runs it (with --tag).
+rerun_command() {
+  if [[ -n $TAG ]]; then echo "bash $SCRIPT_DIR/install.sh"; else echo "install.sh"; fi
 }
 
 # Names what the VM gets, for messages: the tag, or the commit's short id.
@@ -247,11 +255,15 @@ version_name() {
 
 # Puts the repo on the VM at that commit or tag, cloning it the first time; stops if it isn't on GitHub.
 install_repo() {
-  local fetch="fetch -q origin"
-  [[ -z $TAG ]] || fetch="fetch -q --tags origin"
+  local fetch="fetch -q origin" advice="Push it to GitHub first."
+  if [[ -n $TAG ]]; then
+    # one tag, forced: a tag moved on GitHub since the last install would make `fetch --tags` refuse
+    fetch="fetch -q --force origin refs/tags/$TAG:refs/tags/$TAG"
+    advice="The VM couldn't fetch it from $REPO_URL or check it out."
+  fi
   vm_ssh "[ -d $REMOTE_REPO/.git ] || git clone -q $REPO_URL $REMOTE_REPO
           git -C $REMOTE_REPO $fetch && git -C $REMOTE_REPO checkout -q $COMMIT" \
-    || die "couldn't install $(version_name) on $VM_NAME. Push it to GitHub first."
+    || die "couldn't install $(version_name) on $VM_NAME. $advice"
 }
 
 # Prepares the VM to run sandboxes; quick when it's already done.
@@ -356,14 +368,14 @@ save_example_key() {
 
 # Says what skipping the key means and how to add it later.
 warn_no_example_key() {
-  echo "    skipped: the example agent's terminal chat won't work until you add a key with: install.sh --update-secrets"
+  echo "    skipped: the example agent's terminal chat won't work until you add a key with: $(rerun_command) --update-secrets"
 }
 
 # Warns when the client's agent folder has no secrets.env, since its model calls are refused without one.
 warn_if_no_secrets() {
   [[ -f $AGENT_PATH/$SECRETS_FILE ]] && return
   echo "    warning: $AGENT_PATH has no $SECRETS_FILE, so its model calls will be refused."
-  echo "    Add one (docs/agent_contract.md), then run: install.sh --update-secrets $AGENT_PATH"
+  echo "    Add one (docs/agent_contract.md), then run: $(rerun_command) --update-secrets $AGENT_PATH"
 }
 
 # Copies secrets.env from the client's agent folder to that agent's folder on the VM, root only.
@@ -371,7 +383,7 @@ send_secrets() {
   local folder=$1 target
   target=$(vm_agent_dir "$folder")
   [[ -f $folder/$SECRETS_FILE ]] || die "$folder has no $SECRETS_FILE"
-  vm_ssh "sudo test -d $target" || die "$(basename "$folder") isn't installed on $VM_NAME yet: run install.sh --agent $folder first"
+  vm_ssh "sudo test -d $target" || die "$(basename "$folder") isn't installed on $VM_NAME yet: run $(rerun_command) --agent $folder first"
   vm_write_root_only "$target/$SECRETS_FILE" < "$folder/$SECRETS_FILE"
 }
 
@@ -511,7 +523,8 @@ main() {
   if needs_restart; then restart_api; else echo "    nothing changed, so the running API was left alone"; fi
   wait_for_api
 
-  print_connect_instructions
+  # penguinbox install saves the address and key and prints its own next step
+  if [[ -n $TAG ]]; then printf '\nDone.\n'; else print_connect_instructions; fi
 }
 
 main "$@"

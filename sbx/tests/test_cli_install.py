@@ -116,3 +116,15 @@ def test_the_admin_key_never_appears_on_a_command_line(tmp_path):
 
     assert install(env).returncode == 0
     assert "secret-key-123" not in "\n".join(log(tmp_path))
+
+
+def test_a_config_that_cannot_be_saved_is_reported_without_a_traceback(tmp_path):
+    env = fake_host(tmp_path, tags=TAG)
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / ".config").write_text("a file where the folder should be")
+
+    result = install(env)
+
+    assert result.returncode != 0
+    assert "Traceback" not in result.stderr
+    assert "couldn't be saved" in result.stderr

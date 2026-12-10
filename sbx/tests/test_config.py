@@ -99,6 +99,34 @@ def test_from_env_and_create_use_the_same_order(home, monkeypatch):
     assert (created.api, token_of(created)) == ("http://config:9000", "config-key")
 
 
+## THE SAVED KEY GOES ONLY TO THE SAVED ADDRESS ##
+
+def test_an_address_from_the_environment_gets_no_saved_key(home, monkeypatch):
+    write_config(home)
+    monkeypatch.setenv("SANDBOX_API", "http://teammate:8000")
+
+    sandbox = Sandbox("sbx1")
+
+    assert (sandbox.api, token_of(sandbox)) == ("http://teammate:8000", None)
+
+
+def test_an_address_given_as_an_argument_gets_no_saved_key(home):
+    write_config(home)
+
+    assert token_of(Sandbox("sbx1", api="http://staging:8000")) is None
+
+
+def test_the_config_file_is_read_once_per_sandbox(home, monkeypatch):
+    write_config(home)
+    loads = []
+    real_load = config.load
+    monkeypatch.setattr(config, "load", lambda: loads.append(1) or real_load())
+
+    Sandbox("sbx1")
+
+    assert len(loads) == 1
+
+
 ## A BAD CONFIG IS ABSENT ##
 
 @pytest.mark.parametrize("text", ["this is = not [toml", 'api = 5\nadmin_key = ["x"]\n'])

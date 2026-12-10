@@ -2,13 +2,21 @@
 
 Persistent sandboxes for AI agents, running in your own Google Cloud project. Each sandbox is a small, isolated VM where an agent can install packages, run commands and edit files. It keeps its files between messages and pauses itself when nobody is using it.
 
-This package is the Python SDK for a penguinbox host. You need a host running in your Google Cloud project, and its address and admin key.
+This package is the Python SDK and command line for a penguinbox host. You need a host running in your Google Cloud project; `penguinbox install` sets one up.
 
 ## Install
 
 ```
 pip install penguinbox
 ```
+
+## Set up your host
+
+```
+penguinbox install
+```
+
+This sets up the host in the Google Cloud project `gcloud` is set to (log in and pick the project first), then saves the host's address and admin key in `~/.config/penguinbox/config.toml`, readable only by you. Running it again keeps the host's admin key.
 
 ## Create an agent
 
@@ -23,13 +31,13 @@ This makes a folder `my-bot` with a working agent: `agent.py` (an OpenAI agent t
 ```python
 from penguinbox import Sandbox
 
-sandbox = Sandbox.create(api="http://localhost:8000", token="<admin key>")
+sandbox = Sandbox.create()
 sandbox.write_file("/root/hello.py", "print('hello')")
 print(sandbox.exec("python /root/hello.py")["stdout"])
 sandbox.destroy()
 ```
 
-`api` defaults to the `SANDBOX_API` environment variable, or `http://localhost:8000`.
+`Sandbox.create()` finds your host by itself, because `penguinbox install` saved its address and admin key. The address is `http://localhost:8000`, so keep an SSH tunnel to the host open: `gcloud compute ssh sbx@sbx-node-1 --zone=us-east1-b -- -N -L 8000:localhost:8000`. To use another host, pass `api=` and `token=`, or set `SANDBOX_API` and `SANDBOX_ADMIN_KEY`. A saved admin key is only sent to the saved address.
 
 | Call | What it does |
 |---|---|

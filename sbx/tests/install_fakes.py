@@ -33,7 +33,10 @@ case "$1 $2" in
       *"sudo test -d "*) test -d "$FAKE_VM${command#*sudo test -d }" ;;
       *"grep"*"SANDBOX_ADMIN_KEY"*) grep '^SANDBOX_ADMIN_KEY=' "$FAKE_VM/home/sbx/capstone-project-sandboxes/.env" ;;
       *"rev-parse HEAD"*) if [[ -f $FAKE_VM/checked-out ]]; then echo "$FAKE_VM_COMMIT"; fi ;;
-      *"checkout -q"*) if [[ -n $FAKE_CHECKOUT_FAILS ]]; then exit 1; fi; touch "$FAKE_VM/checked-out" ;;
+      *"checkout -q"*)
+        # git refuses `fetch --tags` when a tag the VM has moved on GitHub
+        if [[ -n $FAKE_CHECKOUT_FAILS || ( -n $FAKE_TAG_MOVED && $command == *"fetch -q --tags"* ) ]]; then exit 1; fi
+        touch "$FAKE_VM/checked-out" ;;
       *"curl"*) echo 401 ;;
     esac ;;
 esac
@@ -49,11 +52,15 @@ exec "$REAL_GIT" "$@"
 '''
 
 
-def fake_host(tmp_path: Path, tags: str = "", with_gcloud: bool = True, **settings: str) -> dict[str, str]:
+# what the installer and the fake gcloud run, for a PATH without git
+TOOLS = ("bash", "cat", "dirname", "env", "grep", "mkdir", "openssl", "sleep", "touch")
+
+
+def fake_host(tmp_path: Path, tags: str = "", with_gcloud: bool = True, with_git: bool = True, **settings: str) -> dict[str, str]:
     """The environment for running the installer against the fake: a bin folder first on PATH, and the FAKE_* settings."""
     bin_dir = tmp_path / "fake-bin"
     bin_dir.mkdir(exist_ok=True)
-    scripts = {"git": FAKE_GIT}
+    scripts = {"git": FAKE_GIT} if with_git else {}
     if with_gcloud:
         scripts["gcloud"] = FAKE_GCLOUD
     for name, text in scripts.items():
@@ -64,7 +71,7 @@ def fake_host(tmp_path: Path, tags: str = "", with_gcloud: bool = True, **settin
     (tmp_path / "vm").mkdir(exist_ok=True)
     env = {key: value for key, value in os.environ.items() if not key.startswith(("SANDBOX_", "FAKE_", "ZONE", "VM_NAME"))}
     env.update(
-        PATH=f"{bin_dir}:/usr/bin:/bin",
+        PATH=f"{bin_dir}:/usr/bin:/bin" if with_git else f"{bin_dir}:{tools_without_git(tmp_path)}",
         HOME=str(tmp_path / "home"),
         REAL_GIT=REAL_GIT,
         FAKE_LOG=str(tmp_path / "gcloud.log"),
@@ -74,6 +81,15 @@ def fake_host(tmp_path: Path, tags: str = "", with_gcloud: bool = True, **settin
         **{f"FAKE_{name.upper()}": value for name, value in settings.items()},
     )
     return env
+
+
+def tools_without_git(tmp_path: Path) -> Path:
+    """A folder of links to the few tools the installer needs, and no git."""
+    folder = tmp_path / "tools"
+    folder.mkdir(exist_ok=True)
+    for name in TOOLS:
+        (folder / name).symlink_to(shutil.which(name))
+    return folder
 
 
 def put_env_on_vm(tmp_path: Path, admin_key: str) -> None:

@@ -4,7 +4,7 @@ from collections.abc import Iterator
 
 import httpx
 
-from penguinbox.config import resolve_api, resolve_token
+from penguinbox.config import resolve
 from penguinbox.tools import SandboxTools
 
 # Creating waits for the VM to boot; exec can run up to the sandbox manager's 600 s default.
@@ -127,12 +127,15 @@ class Sandbox:
                 http://localhost:8000.
             token: Sent as `Authorization: Bearer <token>` on every request.
                 Without it: `$SANDBOX_TOKEN`, then `$SANDBOX_ADMIN_KEY`, then
-                `admin_key` in the config file, then no token.
+                `admin_key` in the config file, then no token. The saved
+                admin key is only sent when `api` and `$SANDBOX_API` aren't
+                set, so it never goes to a host other than the saved one.
         """
         self.id = id
-        self.api = resolve_api(api).rstrip("/")
+        api, token = resolve(api, token)
+        self.api = api.rstrip("/")
         self._url = f"{self.api}/sandboxes/{id}"
-        self._headers = auth_headers(resolve_token(token))
+        self._headers = auth_headers(token)
 
     @classmethod
     def from_env(cls) -> "Sandbox":
@@ -176,7 +179,7 @@ class Sandbox:
             SandboxError: 503 if no sandboxes are available.
         """
 
-        api, token = resolve_api(api), resolve_token(token)
+        api, token = resolve(api, token)
         url = f"{api.rstrip('/')}/sandboxes"
         res = _call_api("POST", url, timeout=CREATE_TIMEOUT, headers=auth_headers(token))
         sandbox_id = res.json()["id"]

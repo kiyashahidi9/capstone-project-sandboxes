@@ -1,6 +1,6 @@
 """
 Local settings in ~/.config/penguinbox/config.toml, written by `penguinbox install`
-the SDK reads the API address and admin key from it when no argument or environment variable gives them
+the SDK reads the API address and admin key from it when no argument or environment variable gives them (see resolve)
 """
 
 ## IMPORTS ##
@@ -36,20 +36,20 @@ def load() -> dict[str, str]:
     return {name: value for name, value in saved.items() if name in FIELDS and isinstance(value, str)}
 
 
-def resolve_api(api: str | None) -> str:
-    """The API address: the argument, then SANDBOX_API, then the config file, then localhost:8000."""
-    return api or os.environ.get("SANDBOX_API") or load().get("api") or DEFAULT_API
+def resolve(api: str | None, token: str | None) -> tuple[str, str | None]:
+    """
+    The API address and token, reading the config file at most once
+    address: the argument, then SANDBOX_API, then the config file, then localhost:8000
+    token: the argument, then SANDBOX_TOKEN, then SANDBOX_ADMIN_KEY, then the config file's admin key, else none;
+    the saved admin key goes only to an address that didn't come from an argument or SANDBOX_API, so it never reaches another host
+    """
+    chosen_api = api or os.environ.get("SANDBOX_API")
+    chosen_token = token or os.environ.get("SANDBOX_TOKEN") or os.environ.get("SANDBOX_ADMIN_KEY")
+    if chosen_api:
+        return chosen_api, chosen_token or None
 
-
-def resolve_token(token: str | None) -> str | None:
-    """The token: the argument, then SANDBOX_TOKEN, then SANDBOX_ADMIN_KEY, then the config file's admin key, else none."""
-    return (
-        token
-        or os.environ.get("SANDBOX_TOKEN")
-        or os.environ.get("SANDBOX_ADMIN_KEY")
-        or load().get("admin_key")
-        or None
-    )
+    saved = load()
+    return saved.get("api") or DEFAULT_API, chosen_token or saved.get("admin_key")
 
 
 ## WRITING ##
