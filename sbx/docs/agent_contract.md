@@ -111,7 +111,7 @@ The turn runs when Python applies the decorator, so put the `@agent` function la
 
 Steps are recorded for you when you use the OpenAI Python client:
 
-- During the turn, every `client.chat.completions.create` call, sync or async, prints its `llm_request` before the request is sent. The messages are written in the shape `history` uses, so replay can check the record against its rebuild. The call, its arguments and its response are left untouched, streaming included. If the record can't be built, the reason goes to stderr and the call still goes ahead.
+- During the turn, every `client.chat.completions.create` call, sync or async, prints its `llm_request` before the request is sent. The first `system` message is recorded as `system` and the others in the shape `history` uses, so replay can check the record against its rebuild. Put your instructions in a `system` message, not a `developer` one: replay can't rebuild a `developer` message, so every step would show the record as not matching. The call, its arguments and its response are left untouched, streaming included. If the record can't be built, the reason goes to stderr and the call still goes ahead.
 - `sandbox.tools().run(reply)` prints the reply's `llm_response` and each tool's `tool_started` and `tool_completed`.
 
 So an `@agent` function must not print its own `llm_request` lines: each model call would be recorded twice and replay would show an extra step. Calls made another way (the Anthropic client, raw HTTP, another language) are not recorded; print their steps yourself as described above. A file without `@agent`, like the example agent, records nothing automatically.
