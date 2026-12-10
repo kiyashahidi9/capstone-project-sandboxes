@@ -77,6 +77,17 @@ def test_it_installs_and_imports_in_a_venv_with_nothing_else(wheel, tmp_path):
     assert result.stdout.split() == ["Sandbox", "SandboxError"]
 
 
+def test_the_installed_penguinbox_command_runs_init_from_the_wheel(wheel, tmp_path):
+    venv = tmp_path / "venv"
+    subprocess.run(["uv", "venv", "--quiet", "--python", sys.executable, str(venv)], check=True)
+    subprocess.run(["uv", "pip", "install", "--quiet", "--python", str(venv / "bin" / "python"), str(wheel)], check=True)
+
+    result = subprocess.run([str(venv / "bin" / "penguinbox"), "init", "my-bot"], cwd=tmp_path, capture_output=True, text=True)
+
+    assert result.returncode == 0, result.stderr
+    assert {path.name for path in (tmp_path / "my-bot").iterdir()} == {"agent.py", "requirements.txt", "secrets.env", ".gitignore"}
+
+
 def test_the_hosts_agent_venv_gets_penguinbox_and_openai():
     script = SETUP_AGENTS.read_text()
     assert '"$SBX_DIR/package"' in script

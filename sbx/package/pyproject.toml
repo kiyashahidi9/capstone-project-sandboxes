@@ -10,6 +10,9 @@ dependencies = [
     "httpx>=0.28.1",
 ]
 
+[project.scripts]
+penguinbox = "penguinbox.cli:main"
+
 [build-system]
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
