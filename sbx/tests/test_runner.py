@@ -1,3 +1,4 @@
+import json
 import os
 import shlex
 import sys
@@ -9,6 +10,7 @@ import pytest
 import locks
 from api import auth, db
 from api.models import EventType, SandboxState, TurnState
+from penguinbox.history import chat_from_events
 from runner import runner
 
 
@@ -569,3 +571,99 @@ print(json.dumps([event["data"] for event in history if event["type"] == "turn_s
 
     *_, (kind, data), _ = events()
     assert (kind, data) == (EventType.AGENT_OUTPUT, {"text": "[{}]"})
+
+
+## @AGENT ##
+
+# each pair: an @agent handler and the hand-written agent it stands for
+DECORATED_REPLY = r"""
+from penguinbox import agent
+
+@agent
+def handle(message, history, sandbox):
+    print("working on it")
+    return "Fixed it.\n\n- changed the port"
+"""
+
+HAND_WRITTEN_REPLY = r"""
+import json
+print("working on it")
+print(json.dumps({"type": "agent_output", "text": "Fixed it.\n\n- changed the port"}))
+"""
+
+DECORATED_QUESTION = """
+from penguinbox import agent, ask
+
+@agent
+def handle(message, history, sandbox):
+    return ask("which port?")
+"""
+
+HAND_WRITTEN_QUESTION = """
+import json
+print(json.dumps({"type": "question", "text": "which port?"}))
+"""
+
+DECORATED_FAILURE = """
+from penguinbox import agent
+
+@agent
+def handle(message, history, sandbox):
+    print("working on it")
+    raise RuntimeError("boom")
+"""
+
+DECORATED_SHOWS_HISTORY = """
+import json
+from penguinbox import agent
+
+@agent
+def handle(message, history, sandbox):
+    return json.dumps(history)
+"""
+
+
+def one_turn(tmp_path, monkeypatch, source: str) -> list[tuple[str, dict]]:
+    """Runs one turn of `source` and gives its events after turn_started."""
+    use_agent(tmp_path, monkeypatch, source)
+    before = len(events())
+    send()
+    runner.run_turn(SANDBOX_ID)
+    return events()[before + 2:]
+
+
+@pytest.mark.parametrize("decorated, hand_written", [
+    (DECORATED_REPLY, HAND_WRITTEN_REPLY),
+    (DECORATED_QUESTION, HAND_WRITTEN_QUESTION),
+])
+def test_an_agent_handler_records_what_a_hand_written_agent_does(tmp_path, monkeypatch, decorated, hand_written):
+    expected = one_turn(tmp_path, monkeypatch, hand_written)
+
+    assert one_turn(tmp_path, monkeypatch, decorated) == expected
+    assert expected[-1] == (EventType.TURN_FINISHED, {"exit_code": 0})
+    assert_turn_over()
+
+
+def test_an_agent_handler_that_raises_fails_the_turn_like_a_hand_written_agent(tmp_path, monkeypatch):
+    fake_vm(monkeypatch, answers=True)
+    *start, (hand_type, hand_data) = one_turn(tmp_path, monkeypatch, FAILS)
+
+    *decorated_start, (last_type, last_data) = one_turn(tmp_path, monkeypatch, DECORATED_FAILURE)
+
+    assert decorated_start == start == [(EventType.AGENT_OUTPUT, {"text": "working on it"})]
+    assert last_type == hand_type == EventType.TURN_FAILED
+    assert {**last_data, "stderr_tail": ""} == {**hand_data, "stderr_tail": ""}
+    assert last_data["stderr_tail"].startswith("Traceback")
+    assert last_data["stderr_tail"].endswith("RuntimeError: boom")
+    assert_turn_over()
+
+
+def test_an_agent_handler_gets_the_chat_rebuilt_from_the_runners_history(tmp_path, monkeypatch):
+    one_turn(tmp_path, monkeypatch, HAND_WRITTEN_REPLY)
+    earlier = [{"type": kind, "data": data} for kind, data in events()]
+
+    (kind, data), _ = one_turn(tmp_path, monkeypatch, DECORATED_SHOWS_HISTORY)
+
+    assert kind == EventType.AGENT_OUTPUT
+    assert json.loads(data["text"]) == chat_from_events(earlier)
+    assert [message["role"] for message in chat_from_events(earlier)] == ["user", "assistant"]

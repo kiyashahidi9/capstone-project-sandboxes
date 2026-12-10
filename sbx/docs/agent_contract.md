@@ -86,6 +86,29 @@ A text answer is `{"type": "llm_response", "text": "..."}`. A `result` is exactl
 
 The steps are stored so a run can be inspected. Replay walks these rows in order and rebuilds the chat from `user_message`, `llm_response`, and `tool_completed` (see [observability.md](observability.md)). It uses the stored return. It does not call the model again, and it does not run the tool again. The sleep judge uses `tool_started` and `tool_completed`: a tool call with no completion counts as working, so the sandbox isn't paused mid-tool. Plain text stays `agent_output`.
 
+## Using `@agent`
+
+In Python, `@agent` does all of the above for you. Write one function and run the file as your agent command:
+
+```python
+from penguinbox import agent, ask
+
+@agent
+def handle(message, history, sandbox):
+    if "deploy" in message and not history:
+        return ask("Which environment: staging or production?")
+    print("working on it")
+    return "Done."
+```
+
+- `message` is stdin with surrounding whitespace stripped. An empty message fails the turn before `handle` runs.
+- `history` is `chat_from_events` of `SANDBOX_HISTORY`, or `[]` when there is none.
+- `sandbox` is `Sandbox.from_env()`.
+- Return text to send one `agent_output` (line breaks kept), `ask(text)` to ask a question, or `None` to send nothing. Anything else, or a raise, fails the turn with the error or traceback on stderr.
+- `print()` works as above, and stdout is line-buffered, so each line shows up as it happens.
+
+The turn runs when Python applies the decorator, so put the `@agent` function last in the file: anything defined below it doesn't exist yet. Importing the file runs no turn, and `handle` stays a plain function. Run outside a turn the runner started (no `SANDBOX_TOKEN`), the file exits with an error telling you to use `penguinbox dev` or deploy.
+
 ## Example
 
 ```python

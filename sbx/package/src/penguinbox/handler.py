@@ -1,0 +1,121 @@
+"""
+`@agent`: write one function and penguinbox runs it under the agent contract (docs/agent_contract.md)
+run as a script on the host, the decorated file does one turn and exits; imported, it does nothing
+"""
+
+## IMPORTS ##
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import traceback
+from typing import Callable
+
+from penguinbox.history import chat_from_events
+from penguinbox.sandbox import Sandbox
+
+
+## CONFIG ##
+
+EXIT_FINISHED = 0
+EXIT_FAILED = 1
+
+OFF_HOST = (
+    "SANDBOX_TOKEN is not set, so this isn't a turn started by penguinbox. "
+    "Use `penguinbox dev` to try your agent, or deploy it and send it a message."
+)
+
+Handler = Callable[[str, list, Sandbox], object]
+
+
+## ASK ##
+
+class Question:
+    """What `ask` returns: returned from the handler, it makes the turn a question."""
+
+    def __init__(self, text: str):
+        self.text = text
+
+    def __repr__(self) -> str:
+        return f"Question({self.text!r})"
+
+
+def ask(text: str) -> Question:
+    """Return this from your `@agent` function to ask the user a question; the answer is the next message."""
+    if not text or not text.strip():
+        raise ValueError("ask() needs the question's text")
+    return Question(text)
+
+
+## THE DECORATOR ##
+
+def agent(handle: Handler) -> Handler:
+    """
+    Marks `handle(message, history, sandbox)` as the agent
+    in a file run as a script, it runs one turn right here and exits, so put it last in the file
+    imported, it returns `handle` unchanged
+    """
+    if handle.__module__ == "__main__":
+        sys.exit(run_turn(handle))
+    return handle
+
+
+## ONE TURN ##
+
+def run_turn(handle: Handler) -> int:
+    """One turn under the agent contract; returns the exit code."""
+    sys.stdout.reconfigure(line_buffering=True)
+
+    if not os.environ.get("SANDBOX_TOKEN"):
+        print(OFF_HOST, file=sys.stderr)
+        return EXIT_FAILED
+
+    message = sys.stdin.read().strip()
+    if not message:
+        print("no message on stdin", file=sys.stderr)
+        return EXIT_FAILED
+
+    try:
+        history = chat_from_events(load_history(os.environ.get("SANDBOX_HISTORY")))
+    except json.JSONDecodeError as error:
+        print(f"SANDBOX_HISTORY is not valid JSON: {error}", file=sys.stderr)
+        return EXIT_FAILED
+
+    try:
+        result = handle(message, history, Sandbox.from_env())
+    except Exception:
+        traceback.print_exc()
+        return EXIT_FAILED
+
+    return report(result)
+
+
+def load_history(path: str | None) -> list[dict]:
+    """The earlier events from SANDBOX_HISTORY; no path, a missing file or an empty one is no history."""
+    if not path or not os.path.exists(path):
+        return []
+
+    with open(path, encoding="utf-8") as file:
+        text = file.read()
+
+    return json.loads(text) if text.strip() else []
+
+
+def report(result: object) -> int:
+    """Prints what the handler returned as the contract's JSON line; returns the exit code."""
+    if isinstance(result, Question):
+        print(json.dumps({"type": "question", "text": result.text}))
+    elif isinstance(result, str):
+        if result.strip():
+            print(json.dumps({"type": "agent_output", "text": result}))
+    elif result is not None:
+        print(
+            f"@agent function returned {type(result).__name__}; return text, ask(...), or None",
+            file=sys.stderr,
+        )
+        return EXIT_FAILED
+
+    sys.stdout.flush()
+    return EXIT_FINISHED
