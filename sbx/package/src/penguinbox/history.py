@@ -1,5 +1,5 @@
 """
-Rebuilds an agent's chat from stored events, in OpenAI's chat format (docs/observability.md, "Replay")
+Rebuilds an agent's chat from stored events, in OpenAI's chat format
 the example agent builds its context with these same functions, and so does replay,
 so what replay shows is exactly what the model was sent
 """
