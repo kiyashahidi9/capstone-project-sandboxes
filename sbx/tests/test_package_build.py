@@ -80,6 +80,13 @@ def test_it_installs_and_imports_in_a_venv_with_nothing_else(wheel, tmp_path):
 def test_the_hosts_agent_venv_gets_penguinbox_and_openai():
     script = SETUP_AGENTS.read_text()
     assert '"$SBX_DIR/package"' in script
-    assert "persistent-sandboxes" not in script
     assert "import openai, penguinbox" in script
     assert "sdk.sandbox" not in script
+
+
+def test_rerunning_setup_on_an_older_host_removes_the_old_sdk_wheel_before_installing():
+    lines = SETUP_AGENTS.read_text().splitlines()
+    uninstall = next(i for i, line in enumerate(lines) if "pip uninstall" in line and "persistent-sandboxes" in line)
+    install = next(i for i, line in enumerate(lines) if "pip install" in line and '"$SBX_DIR/package"' in line)
+    assert uninstall < install
+    assert not any("pip install" in line and "persistent-sandboxes" in line for line in lines)

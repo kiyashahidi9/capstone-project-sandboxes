@@ -163,6 +163,8 @@ log "3. agent venv -> $AGENTS_DIR/.venv"
 export UV_PYTHON_DOWNLOADS=never   # the system python3, never one under a home folder
 if [[ -n $AGENT_SRC ]]; then rm -rf "$AGENTS_DIR/.venv"; fi   # fresh, so an older agent's libraries don't linger
 [[ -x $VENV_PYTHON ]] || "$UV" venv -q --python /usr/bin/python3 "$AGENTS_DIR/.venv"
+# hosts set up before penguinbox have the old SDK wheel here; a no-op on new hosts
+"$UV" pip uninstall -q --python "$VENV_PYTHON" persistent-sandboxes
 # a normal (not editable) install copies penguinbox into the venv; openai is for the example agent
 "$UV" pip install -q --python "$VENV_PYTHON" --reinstall-package penguinbox "$SBX_DIR/package" openai
 if [[ -n $AGENT_SRC ]]; then install_agent_requirements; fi
