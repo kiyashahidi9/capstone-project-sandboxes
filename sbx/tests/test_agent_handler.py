@@ -199,6 +199,18 @@ def test_a_raise_in_handle_prints_the_full_traceback(tmp_path):
     assert result.stdout == "working\n"
 
 
+@pytest.mark.parametrize("code", ["0", "3"])
+def test_sys_exit_in_handle_counts_as_a_raise(tmp_path, code):
+    path = agent_file(tmp_path, f"sys.exit({code})")
+
+    result = run(path, host_env(tmp_path))
+
+    assert result.returncode == 1
+    assert "Traceback" in result.stderr
+    assert "SystemExit" in result.stderr
+    assert result.stdout == ""
+
+
 def test_running_off_the_host_fails_without_calling_handle(tmp_path):
     path = agent_file(tmp_path, 'print("called")')
 

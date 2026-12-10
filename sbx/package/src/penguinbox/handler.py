@@ -105,7 +105,7 @@ def run_turn(handle: Handler) -> int:
 
     try:
         result = handle(message, history, Sandbox.from_env())
-    except Exception:
+    except (Exception, SystemExit):   # KeyboardInterrupt still stops the process as usual
         traceback.print_exc()
         return EXIT_FAILED
 
