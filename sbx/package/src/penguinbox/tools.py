@@ -117,7 +117,7 @@ class SandboxTools:
         for call in calls:
             record({"type": "tool_started", **call})
             try:
-                result = self.run_call(call["name"], call["arguments"], extra)
+                result = json_safe(self.run_call(call["name"], call["arguments"], extra))
             except Exception as error:
                 result = f"error: {error}"
             record({"type": "tool_completed", "tool_call_id": call["tool_call_id"], "result": result})
@@ -192,6 +192,13 @@ def record_reply(content: str | None, calls: list[dict]) -> None:
 def emit(event: dict) -> None:
     """Prints one event as a single JSON line."""
     print(json.dumps(event, default=str), flush=True)
+
+
+def json_safe(result: object) -> object:
+    """A tool's result as plain JSON data, with anything JSON can't hold (dates, sets, ...) turned into text."""
+    if isinstance(result, str):
+        return result
+    return json.loads(json.dumps(result, default=str))
 
 
 ## READING A REPLY ##

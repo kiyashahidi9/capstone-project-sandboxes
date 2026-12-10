@@ -214,6 +214,21 @@ def test_a_tool_or_extra_function_that_raises_answers_with_its_message(off_host)
     assert results(messages) == ["error: disk full", "error: smtp down"]
 
 
+def test_an_extra_result_json_cant_encode_is_sent_as_text_and_the_next_call_still_runs(on_host, capsys):
+    import datetime
+
+    tools = SandboxTools(FakeSandbox(), echo=False)
+
+    messages = tools.run(
+        reply(call("c1", "now", {}), call("c2", "read_file", {"path": "a"})),
+        extra={"now": lambda: {"at": datetime.datetime(2026, 1, 1)}},
+    )
+
+    assert results(messages) == [{"at": "2026-01-01 00:00:00"}, {"path": "/root/a", "content": "file-text"}]
+    completed = [step["result"] for step in printed(capsys) if step["type"] == "tool_completed"]
+    assert completed == results(messages)
+
+
 def test_a_reply_without_tool_calls_runs_nothing(off_host):
     sandbox = FakeSandbox()
 
