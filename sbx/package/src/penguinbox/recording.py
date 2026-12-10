@@ -41,6 +41,7 @@ def recording_sync(create):
     """`create` that records its request first."""
     @functools.wraps(create)
     def create_and_record(self, *args, **kwargs):
+        kwargs = readable_twice(kwargs)
         record_request(kwargs)
         return create(self, *args, **kwargs)
     return create_and_record
@@ -50,9 +51,18 @@ def recording_async(create):
     """Async `create` that records its request first."""
     @functools.wraps(create)
     async def create_and_record(self, *args, **kwargs):
+        kwargs = readable_twice(kwargs)
         record_request(kwargs)
         return await create(self, *args, **kwargs)
     return create_and_record
+
+
+def readable_twice(arguments: dict) -> dict:
+    """The arguments with `messages` and `tools` given as an iterator (such as a generator) turned into lists, so recording doesn't use them up."""
+    return {
+        name: list(value) if name in ("messages", "tools") and isinstance(value, Iterator) else value
+        for name, value in arguments.items()
+    }
 
 
 ## THE RECORD ##

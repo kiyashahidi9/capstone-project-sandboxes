@@ -203,6 +203,36 @@ return type(response).__name__ + " " + response.choices[0].message.content
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])
+def test_one_shot_iterables_reach_the_model_whole(tmp_path, asynchronous):
+    call = "create(model='m', messages=(m for m in [{'role': 'user', 'content': message}]), tools=(t for t in TOOLS))"
+    body = f"""
+async def ask_model():
+    return await aclient.chat.completions.{call}
+asyncio.run(ask_model())
+""" if asynchronous else f"client.chat.completions.{call}"
+    result = run(agent_file(tmp_path, body))
+
+    assert result.returncode == 0, result.stderr
+    [request] = requests(result)
+    [sent_body] = sent(tmp_path)
+    assert request["messages"] == sent_body["messages"] == [{"role": "user", "content": "do the thing"}]
+    assert request["tools"] == sent_body["tools"] and len(sent_body["tools"]) == 1
+
+
+def test_tools_not_given_is_passed_through_and_recorded_as_no_tools(tmp_path):
+    path = agent_file(tmp_path, """
+from openai import NOT_GIVEN
+return client.chat.completions.create(model="m", messages=[{"role": "user", "content": message}], tools=NOT_GIVEN).choices[0].message.content
+""")
+    result = run(path)
+
+    assert result.returncode == 0, result.stderr
+    assert requests(result)[0]["tools"] == []
+    assert "tools" not in sent(tmp_path)[0]
+    assert lines(result)[-1] == {"type": "agent_output", "text": "hi"}
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
 def test_a_streamed_call_streams_and_is_recorded(tmp_path, asynchronous):
     body = """
 async def ask_model():
