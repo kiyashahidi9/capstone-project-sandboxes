@@ -373,6 +373,15 @@ def test_off_the_host_echo_lines_are_plain_prints(off_host, capsys):
     assert capsys.readouterr().out == "".join(f"{line}\n" for line in ECHO_LINES)
 
 
+def test_off_the_host_terminal_control_codes_are_stripped_from_progress_lines(off_host, capsys):
+    sandbox = FakeSandbox()
+    sandbox.exec = lambda cmd, cwd="/root", background=False: {"stdout": "a\x1b]52;c;c2VjcmV0\x07b\tc\n", "stderr": ""}
+
+    SandboxTools(sandbox).run(reply(call("c1", "run_command", {"cmd": "printf '\x1b[2J'"})))
+
+    assert capsys.readouterr().out == "[run] printf '[2J'\n      a]52;c;c2VjcmV0b\tc\n"
+
+
 def test_echo_false_shows_no_progress(on_host, capsys):
     run_everything(SandboxTools(FakeSandbox(), echo=False))
 

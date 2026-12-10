@@ -11,6 +11,7 @@ import inspect
 import json
 import os
 import posixpath
+import re
 from typing import TYPE_CHECKING, Callable
 
 from penguinbox.history import tool_message
@@ -24,6 +25,10 @@ if TYPE_CHECKING:
 TOOL_NAMES = ("run_command", "read_file", "write_file")
 OUTPUT_LINES_SHOWN = 5   # how much of a command's output the progress line shows
 OUTPUT_INDENT = "      "
+
+# model and sandbox text printed to the developer's terminal can't carry escape sequences (clipboard, cursor);
+# newline and tab are kept
+CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
 ## SCHEMAS ##
@@ -165,7 +170,7 @@ class SandboxTools:
         if on_host():
             emit({"type": "agent_output", "text": text})
         else:
-            print(text, flush=True)
+            print(CONTROL_CHARACTERS.sub("", text), flush=True)
 
 
 ## EXTRA TOOLS ##
