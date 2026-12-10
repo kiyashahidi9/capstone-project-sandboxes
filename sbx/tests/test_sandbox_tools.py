@@ -194,6 +194,34 @@ def test_an_extra_tool_refuses_arguments_it_does_not_name_even_with_kwargs(off_h
     assert sent == [("a@b.c", "hi", {})]
 
 
+def test_an_extra_tool_refuses_overriding_a_keyword_pinned_with_partial(off_host):
+    import functools
+
+    calls = []
+
+    def query_db(q, *, allow_write=False, limit=10):
+        calls.append((q, allow_write, limit))
+        return "ok"
+
+    pinned = functools.partial(functools.partial(query_db, allow_write=False), limit=5)
+    tools = SandboxTools(FakeSandbox(), echo=False)
+
+    messages = tools.run(
+        reply(
+            call("c1", "query_db", {"q": "DROP", "allow_write": True}),
+            call("c2", "query_db", {"q": "x", "limit": 1000}),
+            call("c3", "query_db", {"q": "select"}),
+        ),
+        extra={"query_db": pinned},
+    )
+
+    first, second, third = results(messages)
+    assert first.startswith("error: ") and "allow_write" in first
+    assert second.startswith("error: ") and "limit" in second
+    assert third == "ok"
+    assert calls == [("select", False, 5)]
+
+
 def test_an_extra_tool_named_like_a_built_in_raises_before_anything_runs(off_host):
     sandbox = FakeSandbox()
     tools = SandboxTools(sandbox, echo=False)

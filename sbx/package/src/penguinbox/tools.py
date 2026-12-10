@@ -7,6 +7,7 @@ the same tools, results and recorded steps as the example agent, so replay, hist
 
 from __future__ import annotations
 
+import functools
 import inspect
 import json
 import os
@@ -190,6 +191,19 @@ def refuse_unnamed_arguments(name: str, function: Callable, arguments: dict) -> 
     unnamed = sorted(set(arguments) - named)
     if unnamed:
         raise ValueError(f"{name} has no parameter {', '.join(unnamed)}")
+
+    pinned = sorted(set(arguments) & pinned_keywords(function))
+    if pinned:
+        raise ValueError(f"{name} doesn't let the model set {', '.join(pinned)}")
+
+
+def pinned_keywords(function: Callable) -> set[str]:
+    """The keywords functools.partial fixed on the function, nested partials included; signature() still lists them as settable."""
+    pinned: set[str] = set()
+    while isinstance(function, functools.partial):
+        pinned |= set(function.keywords)
+        function = function.func
+    return pinned
 
 
 ## RECORDING ##
