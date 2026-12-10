@@ -57,7 +57,8 @@ def agent(handle: Handler) -> Handler:
     in a file run as a script, it runs one turn right here and exits, so put it last in the file
     imported, it returns `handle` unchanged
     """
-    if handle.__module__ == "__main__":
+    # the module that applies @agent, not handle.__module__: a decorator underneath may wrap handle elsewhere
+    if sys._getframe(1).f_globals.get("__name__") == "__main__":
         sys.exit(run_turn(handle))
     return handle
 

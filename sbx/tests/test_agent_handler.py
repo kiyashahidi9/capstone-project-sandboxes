@@ -234,6 +234,30 @@ def test_the_result_starts_its_own_line_after_a_partial_print(tmp_path, returned
     assert result.stdout.splitlines() == ["thinking", json.dumps(expected)]
 
 
+def test_a_turn_runs_when_agent_wraps_a_function_defined_in_another_module(tmp_path):
+    (tmp_path / "wrapping.py").write_text(
+        "def plain(fn):\n"
+        "    def wrapper(message, history, sandbox):\n"
+        "        return fn(message, history, sandbox)\n"
+        "    return wrapper\n"
+    )
+    path = tmp_path / "agent.py"
+    path.write_text(
+        "from penguinbox import agent\n"
+        "from wrapping import plain\n"
+        "\n"
+        "@agent\n"
+        "@plain\n"
+        "def handle(message, history, sandbox):\n"
+        "    return 'ran'\n"
+    )
+
+    result = run(path, host_env(tmp_path))
+
+    assert result.returncode == 0, result.stderr
+    assert lines(result) == [{"type": "agent_output", "text": "ran"}]
+
+
 def test_stdout_is_line_buffered_during_the_turn(tmp_path):
     path = agent_file(tmp_path, "return str(sys.stdout.line_buffering)")
 
