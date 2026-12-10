@@ -1,0 +1,215 @@
+"""
+sandbox.tools(): run_command, read_file and write_file for an OpenAI chat-completions agent
+the same tools, results and recorded steps as the example agent, so replay, history and the dashboard read them as they do today
+"""
+
+## IMPORTS ##
+
+from __future__ import annotations
+
+import json
+import os
+import posixpath
+from typing import TYPE_CHECKING, Callable
+
+from penguinbox.history import tool_message
+
+if TYPE_CHECKING:
+    from penguinbox.sandbox import Sandbox
+
+
+## CONFIG ##
+
+TOOL_NAMES = ("run_command", "read_file", "write_file")
+OUTPUT_LINES_SHOWN = 5   # how much of a command's output the progress line shows
+OUTPUT_INDENT = "      "
+
+
+## SCHEMAS ##
+
+def build_schemas(workdir: str) -> list[dict]:
+    """The three tools' schemas, telling the model which directory it works in."""
+    path_rule = f"Relative paths are resolved against {workdir}; absolute paths are used as-is."
+
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": "run_command",
+                "description": (
+                    f"Run a shell command in the sandbox. Commands run in {workdir}. "
+                    "Set background=true for servers."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "cmd": {"type": "string"},
+                        "background": {"type": "boolean"},
+                    },
+                    "required": ["cmd"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "read_file",
+                "description": f"Read a file in the sandbox. {path_rule}",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                    },
+                    "required": ["path"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "write_file",
+                "description": f"Write a file in the sandbox. {path_rule}",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                        "content": {"type": "string"},
+                    },
+                    "required": ["path", "content"],
+                },
+            },
+        },
+    ]
+
+
+## THE TOOL SET ##
+
+class SandboxTools:
+    """The sandbox's tools for one agent: `.schemas` to send the model, `.run(reply)` to do what it asks."""
+
+    def __init__(self, sandbox: Sandbox, workdir: str = "/root", only: list[str] | None = None, echo: bool = True):
+        wanted = list(TOOL_NAMES) if only is None else list(only)
+        unknown = [name for name in wanted if name not in TOOL_NAMES]
+        if unknown:
+            raise ValueError(f"unknown tool in only: {', '.join(unknown)} (the tools are {', '.join(TOOL_NAMES)})")
+
+        self.sandbox = sandbox
+        self.workdir = workdir
+        self.echo = echo
+        self.schemas = [schema for schema in build_schemas(workdir) if schema["function"]["name"] in wanted]
+        self.names = [schema["function"]["name"] for schema in self.schemas]
+
+    def run(self, reply: object, extra: dict[str, Callable] | None = None) -> list[dict]:
+        """
+        Runs one model reply's tool calls in order and gives the tool messages to add to the chat
+        on the host it records the reply and each call first, as the example agent does
+        """
+        extra = extra or {}
+        clash = sorted(set(extra) & set(self.names))
+        if clash:
+            raise ValueError(f"extra tools can't reuse a built-in tool's name: {', '.join(clash)}")
+
+        content = field(reply, "content")
+        calls = [call_record(call) for call in field(reply, "tool_calls") or []]
+        record_reply(content, calls)
+
+        messages: list[dict] = []
+        for call in calls:
+            record({"type": "tool_started", **call})
+            try:
+                result = self.run_call(call["name"], call["arguments"], extra)
+            except Exception as error:
+                result = f"error: {error}"
+            record({"type": "tool_completed", "tool_call_id": call["tool_call_id"], "result": result})
+            messages.append(tool_message(call["tool_call_id"], result))
+        return messages
+
+    def run_call(self, name: str, arguments: object, extra: dict[str, Callable]) -> object:
+        """Runs one tool call and gives its result; raises for anything the model should see as an error."""
+        if not isinstance(arguments, dict):
+            raise ValueError("tool arguments are not a JSON object")
+
+        if name in extra:
+            self.say(f"[{name}]")
+            return extra[name](**arguments)
+        if name not in self.names:
+            raise ValueError(f"unknown tool {name}")
+
+        if name == "run_command":
+            return self.run_command(arguments["cmd"], arguments.get("background", False))
+
+        path = posixpath.join(self.workdir, arguments["path"])
+        if name == "read_file":
+            self.say(f"[read] {path}")
+            return {"path": path, "content": self.sandbox.read_file(path)}
+
+        self.say(f"[write] {path}")
+        self.sandbox.write_file(path, arguments["content"])
+        return {"path": path, "content": arguments["content"]}
+
+    def run_command(self, cmd: str, background: bool) -> dict:
+        """Runs a command in the workdir and shows the first lines of its output."""
+        self.say(f"[run] {cmd}" + ("   (background)" if background else ""))
+        result: dict = self.sandbox.exec(cmd, cwd=self.workdir, background=background)
+
+        output = result.get("stdout", "") + result.get("stderr", "")
+        self.say("\n".join(OUTPUT_INDENT + line for line in output.splitlines()[:OUTPUT_LINES_SHOWN]))
+        return result
+
+    def say(self, text: str) -> None:
+        """Shows the user one progress line: one agent_output on the host, a plain print elsewhere; blank text is skipped."""
+        if not self.echo or not text.strip():
+            return
+        if on_host():
+            emit({"type": "agent_output", "text": text})
+        else:
+            print(text, flush=True)
+
+
+## RECORDING ##
+
+def on_host() -> bool:
+    """Whether the runner started this process for a turn, so steps are recorded."""
+    return bool(os.environ.get("SANDBOX_TOKEN"))
+
+
+def record(step: dict) -> None:
+    """Prints one step for the runner to store, on the host only."""
+    if on_host():
+        emit(step)
+
+
+def record_reply(content: str | None, calls: list[dict]) -> None:
+    """Records the reply as llm_response: its text when it has some or calls no tools, and its tool calls."""
+    response: dict = {}
+    if content or not calls:
+        response["text"] = content or ""
+    if calls:
+        response["tool_calls"] = calls
+    record({"type": "llm_response", **response})
+
+
+def emit(event: dict) -> None:
+    """Prints one event as a single JSON line."""
+    print(json.dumps(event, default=str), flush=True)
+
+
+## READING A REPLY ##
+
+def field(value: object, name: str) -> object:
+    """A field of an OpenAI object or of the same thing as a dict."""
+    if isinstance(value, dict):
+        return value.get(name)
+    return getattr(value, name, None)
+
+
+def call_record(call: object) -> dict:
+    """One tool call as it is stored: id, name, and arguments as an object when the JSON parses."""
+    function = field(call, "function")
+    arguments = field(function, "arguments")
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except json.JSONDecodeError:
+            pass
+    return {"tool_call_id": field(call, "id"), "name": field(function, "name"), "arguments": arguments}

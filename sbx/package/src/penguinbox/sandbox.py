@@ -4,6 +4,8 @@ from collections.abc import Iterator
 
 import httpx
 
+from penguinbox.tools import SandboxTools
+
 DEFAULT_API = os.environ.get("SANDBOX_API", "http://localhost:8000")
 
 # Creating waits for the VM to boot; exec can run up to the sandbox manager's 600 s default.
@@ -260,6 +262,24 @@ class Sandbox:
         data = content.encode()
 
         _call_api("PUT", url, timeout=PAUSE_TIMEOUT, params=params, content=data, headers=self._headers)
+
+    def tools(self, workdir: str = "/root", only: list[str] | None = None, echo: bool = True) -> SandboxTools:
+        """Ready-made tools for an OpenAI chat-completions agent working in this sandbox.
+
+        Pass `.schemas` to the model as `tools=`, and give each reply to
+        `.run(reply)` to run its tool calls here and get the tool messages
+        to add to the chat. On the host, `.run` also records each step.
+
+        Args:
+            workdir: Where commands run and relative paths point.
+            only: The tools to offer, from `run_command`, `read_file` and
+                `write_file`; all three by default.
+            echo: If True, show a progress line for each call.
+
+        Raises:
+            ValueError: If `only` names a tool that doesn't exist.
+        """
+        return SandboxTools(self, workdir=workdir, only=only, echo=echo)
 
     def send_message(self, text: str) -> int:
         """Send the user's message to the sandbox's agent.
