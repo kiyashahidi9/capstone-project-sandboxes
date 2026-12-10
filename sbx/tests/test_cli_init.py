@@ -64,6 +64,43 @@ def test_a_file_with_that_name_is_left_alone(tmp_path):
     assert "my-bot" in result.stderr
 
 
+def test_a_dangling_symlink_with_that_name_is_refused_without_a_traceback(tmp_path):
+    (tmp_path / "my-bot").symlink_to(tmp_path / "nowhere")
+
+    result = init(tmp_path, "my-bot")
+
+    assert result.returncode != 0
+    assert "Traceback" not in result.stderr and "my-bot" in result.stderr
+    assert not (tmp_path / "nowhere").exists()
+
+
+def test_a_folder_that_cannot_be_created_is_reported_without_a_traceback(tmp_path):
+    (tmp_path / "f").write_text("a file, not a folder")
+
+    result = init(tmp_path, "f/my-bot")
+
+    assert result.returncode != 0
+    assert "Traceback" not in result.stderr and "Nothing was written" in result.stderr
+
+
+def test_a_trailing_slash_is_printed_once(tmp_path):
+    result = init(tmp_path, "my-bot/")
+
+    assert result.returncode == 0, result.stderr
+    assert "my-bot//" not in result.stdout
+    assert "Add your OpenAI key to my-bot/secrets.env" in result.stdout
+    assert "cd my-bot && penguinbox dev" in result.stdout
+
+
+@pytest.mark.parametrize("name", ["", "  "])
+def test_a_blank_name_prints_usage(tmp_path, name):
+    result = init(tmp_path, name)
+
+    assert result.returncode != 0
+    assert "usage" in result.stderr.lower()
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_no_name_prints_usage(tmp_path):
     result = init(tmp_path)
 

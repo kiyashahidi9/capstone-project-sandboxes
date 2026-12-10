@@ -41,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(title="commands", metavar="<command>", required=True)
 
     init = commands.add_parser("init", help="create a folder holding a working agent")
-    init.add_argument("name", help="the folder to create")
+    init.add_argument("name", type=folder_name, help="the folder to create")
     init.set_defaults(run=run_init)
 
     return parser
@@ -51,38 +51,54 @@ def build_parser() -> argparse.ArgumentParser:
 
 def run_init(args: argparse.Namespace) -> int:
     """`penguinbox init <name>`: writes the agent template into a new or empty folder, then prints the next steps."""
-    folder = Path(args.name)
+    folder = args.name
     problem = unusable_folder(folder)
     if problem:
         print(problem, file=sys.stderr)
         return EXIT_FAILED
 
+    try:
+        write_templates(folder)
+    except OSError as error:
+        print(f"can't create {folder}: {error.strerror or error}. Nothing was written.", file=sys.stderr)
+        return EXIT_FAILED
+
+    print(next_steps(folder))
+    return EXIT_OK
+
+
+def folder_name(text: str) -> Path:
+    """The folder named on the command line; a blank name is a usage error, not the current folder."""
+    if not text.strip():
+        raise argparse.ArgumentTypeError("the name can't be blank")
+    return Path(text)
+
+
+def unusable_folder(folder: Path) -> str | None:
+    """Why the agent can't be written into `folder` (a file, a link to nothing, or a folder with something in it), or None if it can."""
+    if folder.is_dir():
+        if any(folder.iterdir()):
+            return f"{folder} already exists and isn't empty; pick another name, or empty it first. Nothing was written."
+        return None
+    if folder.exists() or folder.is_symlink():
+        return f"{folder} already exists and isn't a folder; pick another name. Nothing was written."
+    return None
+
+
+def write_templates(folder: Path) -> None:
+    """Creates `folder` if needed and writes the four template files into it."""
     folder.mkdir(parents=True, exist_ok=True)
     templates = resources.files("penguinbox") / "templates"
     for written, template in TEMPLATE_FILES.items():
         (folder / written).write_text((templates / template).read_text(encoding="utf-8"), encoding="utf-8")
 
-    print(next_steps(args.name))
-    return EXIT_OK
 
-
-def unusable_folder(folder: Path) -> str | None:
-    """Why the agent can't be written into `folder` (a file, or a folder with something in it), or None if it can."""
-    if folder.is_dir():
-        if any(folder.iterdir()):
-            return f"{folder} already exists and isn't empty; pick another name, or empty it first. Nothing was written."
-        return None
-    if folder.exists():
-        return f"{folder} is a file; pick another name. Nothing was written."
-    return None
-
-
-def next_steps(name: str) -> str:
+def next_steps(folder: Path) -> str:
     """What to do after `init`: add the key, then try the agent."""
     return (
-        f"Created {name}/ with agent.py, requirements.txt, secrets.env and .gitignore.\n"
+        f"Created {folder}/ with agent.py, requirements.txt, secrets.env and .gitignore.\n"
         "\n"
         "Next:\n"
-        f"  1. Add your OpenAI key to {name}/secrets.env\n"
-        f"  2. cd {name} && penguinbox dev"
+        f"  1. Add your OpenAI key to {folder / 'secrets.env'}\n"
+        f"  2. cd {folder} && penguinbox dev"
     )
