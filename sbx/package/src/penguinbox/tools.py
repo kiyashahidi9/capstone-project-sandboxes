@@ -144,7 +144,7 @@ class SandboxTools:
         if name in extra:
             refuse_unnamed_arguments(name, extra[name], arguments)
             self.say(f"[{name}]")
-            return extra[name](**arguments)
+            return refuse_unfinished(name, extra[name](**arguments))
         if name not in self.names:
             raise ValueError(f"unknown tool {name}")
 
@@ -216,6 +216,18 @@ def named_parameters(name: str, function: Callable) -> set[str]:
     if not named and any(parameter.kind not in NAMED_KINDS for parameter in parameters):
         raise unreadable
     return named
+
+
+def refuse_unfinished(name: str, result: object) -> object:
+    """
+    Gives back an extra tool's result, or raises if it is a coroutine or generator
+    those mean an async or generator function ran no work, and as text they would look like a success
+    """
+    if inspect.iscoroutine(result) or inspect.isgenerator(result):
+        result.close()   # no "coroutine was never awaited" warning
+    elif not inspect.isasyncgen(result):
+        return result
+    raise ValueError(f"extra tool {name} must be a plain function, not async or a generator")
 
 
 def pinned_keywords(function: Callable) -> set[str]:

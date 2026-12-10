@@ -258,6 +258,23 @@ def test_an_extra_tool_wrapped_with_functools_wraps_takes_its_real_parameters(of
     assert results(messages) == ["sunny in Oslo"]
 
 
+async def async_weather(city):
+    return city
+
+
+def generator_weather(city):
+    yield city
+
+
+@pytest.mark.parametrize("function", [async_weather, generator_weather], ids=["async", "generator"])
+def test_an_async_or_generator_extra_tool_answers_with_an_error(off_host, function, recwarn):
+    messages = SandboxTools(FakeSandbox(), echo=False).run(reply(call("c1", "weather", {"city": "x"})), extra={"weather": function})
+
+    (answer,) = results(messages)
+    assert answer.startswith("error: ") and "plain function" in answer
+    assert not [warning for warning in recwarn if "never awaited" in str(warning.message)]
+
+
 def test_an_extra_tool_named_like_a_built_in_raises_before_anything_runs(off_host):
     sandbox = FakeSandbox()
     tools = SandboxTools(sandbox, echo=False)
