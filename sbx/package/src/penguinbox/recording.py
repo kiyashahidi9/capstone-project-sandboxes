@@ -99,22 +99,26 @@ def request_event(arguments: dict) -> dict:
 
 
 def history_message(message: object) -> dict:
-    """
-    One message, an SDK object or a dict, as history writes it: role, content, and tool_calls or tool_call_id when present
-    an assistant message goes through the same steps as its llm_response (text or refusal, arguments re-serialized),
-    since replay rebuilds it from that event
-    """
+    """One message, an SDK object or a dict, as history writes it: role, content, and tool_call_id when present."""
     role = field(message, "role")
     if role == "assistant":
-        calls = [call_record(call) for call in field(message, "tool_calls") or []]
-        text = field(message, "content") or field(message, "refusal")
-        response: dict = {"tool_calls": calls} if calls else {}
-        if text or not calls:
-            response["text"] = text or ""
-        return assistant_message(response)
+        return assistant_history_message(message)
 
     normalized = {"role": role, "content": field(message, "content")}
     tool_call_id = field(message, "tool_call_id")
     if tool_call_id is not None:
         normalized["tool_call_id"] = tool_call_id
     return normalized
+
+
+def assistant_history_message(message: object) -> dict:
+    """
+    An assistant message rebuilt the way replay rebuilds it from its llm_response:
+    text or refusal as content, and tool-call arguments re-serialized
+    """
+    calls = [call_record(call) for call in field(message, "tool_calls") or []]
+    text = field(message, "content") or field(message, "refusal")
+    response: dict = {"tool_calls": calls} if calls else {}
+    if text or not calls:
+        response["text"] = text or ""
+    return assistant_message(response)
