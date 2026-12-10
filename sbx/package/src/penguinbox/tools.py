@@ -108,7 +108,10 @@ class SandboxTools:
     def run(self, reply: object, extra: dict[str, Callable] | None = None) -> list[dict]:
         """
         Runs one model reply's tool calls in order and gives the tool messages to add to the chat
-        on the host it records the reply and each call first, as the example agent does
+        on the host it records the reply first, then tool_started before and tool_completed after each call, as the example agent does
+        `extra` maps tool names to your own functions; the model chooses every argument, so a call passing a name the
+        function's signature doesn't list is refused, even if it takes **kwargs
+        raises ValueError if an `extra` name is also a built-in tool's
         """
         extra = extra or {}
         clash = sorted(set(extra) & set(self.names))

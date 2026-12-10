@@ -270,11 +270,22 @@ class Sandbox:
         `.run(reply)` to run its tool calls here and get the tool messages
         to add to the chat. On the host, `.run` also records each step.
 
+        Your own tools go in `.run(reply, extra={"name": function})`, with
+        their schemas added to `.schemas` when you call the model. The model
+        chooses every argument, so a call passing an argument the function
+        doesn't name as a parameter is refused, even if it takes `**kwargs`.
+
         Args:
             workdir: Where commands run and relative paths point.
             only: The tools to offer, from `run_command`, `read_file` and
                 `write_file`; all three by default.
             echo: If True, show a progress line for each call.
+
+        Returns:
+            A tool set with `.schemas` (the tool list for the model),
+            `.names` (the names in it) and `.run(reply, extra=None)`, which
+            runs a reply's tool calls and gives the tool messages back. `.run`
+            raises ValueError if an `extra` name is also a built-in tool's.
 
         Raises:
             ValueError: If `only` names a tool that doesn't exist.
