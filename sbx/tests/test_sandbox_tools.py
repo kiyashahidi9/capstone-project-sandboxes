@@ -222,6 +222,42 @@ def test_an_extra_tool_refuses_overriding_a_keyword_pinned_with_partial(off_host
     assert calls == [("select", False, 5)]
 
 
+def logged_without_wraps(function):
+    """A decorator that hides the function's parameters behind *args, **kwargs."""
+    def wrapper(*args, **kwargs):
+        return function(*args, **kwargs)
+    return wrapper
+
+
+@pytest.mark.parametrize("function", [logged_without_wraps(lambda city: city), max], ids=["wrapper", "builtin"])
+def test_an_extra_tool_whose_parameters_cant_be_read_raises_before_anything_runs(off_host, function):
+    sandbox = FakeSandbox()
+    tools = SandboxTools(sandbox, echo=False)
+
+    with pytest.raises(ValueError, match="functools.wraps"):
+        tools.run(reply(call("c1", "read_file", {"path": "a"}), call("c2", "weather", {"city": "x"})), extra={"weather": function})
+
+    assert sandbox.calls == []
+
+
+def test_an_extra_tool_wrapped_with_functools_wraps_takes_its_real_parameters(off_host):
+    import functools
+
+    def logged(function):
+        @functools.wraps(function)
+        def wrapper(*args, **kwargs):
+            return function(*args, **kwargs)
+        return wrapper
+
+    @logged
+    def weather(city):
+        return f"sunny in {city}"
+
+    messages = SandboxTools(FakeSandbox(), echo=False).run(reply(call("c1", "weather", {"city": "Oslo"})), extra={"weather": weather})
+
+    assert results(messages) == ["sunny in Oslo"]
+
+
 def test_an_extra_tool_named_like_a_built_in_raises_before_anything_runs(off_host):
     sandbox = FakeSandbox()
     tools = SandboxTools(sandbox, echo=False)

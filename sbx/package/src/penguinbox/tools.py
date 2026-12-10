@@ -118,6 +118,8 @@ class SandboxTools:
         clash = sorted(set(extra) & set(self.names))
         if clash:
             raise ValueError(f"extra tools can't reuse a built-in tool's name: {', '.join(clash)}")
+        for extra_name, function in extra.items():
+            named_parameters(extra_name, function)
 
         content = field(reply, "content") or field(reply, "refusal")
         calls = [call_record(call) for call in field(reply, "tool_calls") or []]
@@ -187,14 +189,33 @@ def refuse_unnamed_arguments(name: str, function: Callable, arguments: dict) -> 
     Raises unless every argument is a parameter the extra function names
     the model chooses every argument, so a **kwargs catch-all would let it set options the developer never offered
     """
-    named = {parameter.name for parameter in inspect.signature(function).parameters.values() if parameter.kind in NAMED_KINDS}
-    unnamed = sorted(set(arguments) - named)
+    unnamed = sorted(set(arguments) - named_parameters(name, function))
     if unnamed:
         raise ValueError(f"{name} has no parameter {', '.join(unnamed)}")
 
     pinned = sorted(set(arguments) & pinned_keywords(function))
     if pinned:
         raise ValueError(f"{name} doesn't let the model set {', '.join(pinned)}")
+
+
+def named_parameters(name: str, function: Callable) -> set[str]:
+    """
+    The parameters the extra function names
+    raises when they can't be read (a builtin, or a decorator without functools.wraps that leaves only *args, **kwargs),
+    since every argument would then be refused
+    """
+    unreadable = ValueError(
+        f"can't read the parameters of extra tool {name}: pass a plain function, or use functools.wraps in its decorators"
+    )
+    try:
+        parameters = inspect.signature(function).parameters.values()
+    except (ValueError, TypeError) as error:
+        raise unreadable from error
+
+    named = {parameter.name for parameter in parameters if parameter.kind in NAMED_KINDS}
+    if not named and any(parameter.kind not in NAMED_KINDS for parameter in parameters):
+        raise unreadable
+    return named
 
 
 def pinned_keywords(function: Callable) -> set[str]:
