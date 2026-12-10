@@ -110,12 +110,12 @@ class SandboxTools:
         on the host it records the reply first, then tool_started before and tool_completed after each call, as the example agent does
         `extra` maps tool names to your own functions; the model chooses every argument, so a call passing a name the
         function's signature doesn't list is refused, even if it takes **kwargs
-        raises ValueError if an `extra` name is also a built-in tool's
+        raises ValueError if an `extra` name is also in `.names`, or an `extra` function's parameters can't be read
         """
         extra = extra or {}
         clash = sorted(set(extra) & set(self.names))
         if clash:
-            raise ValueError(f"extra tools can't reuse a built-in tool's name: {', '.join(clash)}")
+            raise ValueError(f"extra tools can't reuse a name in .names: {', '.join(clash)}")
         for extra_name, function in extra.items():
             named_parameters(extra_name, function)
 
@@ -278,7 +278,7 @@ def emit(event: dict) -> None:
 
 
 def json_safe(result: object) -> object:
-    """A tool's result as plain JSON data, with anything JSON can't hold (dates, sets, ...) turned into text."""
+    """A tool's result as JSON data, with values JSON can't hold (dates, sets, ...) turned into text; dict keys must already be text or numbers."""
     if isinstance(result, str):
         return result
     return json.loads(json.dumps(result, default=str))

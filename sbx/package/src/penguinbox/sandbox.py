@@ -285,7 +285,8 @@ class Sandbox:
             A tool set with `.schemas` (the tool list for the model),
             `.names` (the names in it) and `.run(reply, extra=None)`, which
             runs a reply's tool calls and gives the tool messages back. `.run`
-            raises ValueError if an `extra` name is also a built-in tool's.
+            raises ValueError if an `extra` name is also in `.names`, or
+            if an `extra` function's parameters can't be read.
 
         Raises:
             ValueError: If `only` names a tool that doesn't exist.
