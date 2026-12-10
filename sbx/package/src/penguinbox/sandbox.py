@@ -4,9 +4,8 @@ from collections.abc import Iterator
 
 import httpx
 
+from penguinbox.config import resolve_api, resolve_token
 from penguinbox.tools import SandboxTools
-
-DEFAULT_API = os.environ.get("SANDBOX_API", "http://localhost:8000")
 
 # Creating waits for the VM to boot; exec can run up to the sandbox manager's 600 s default.
 CREATE_TIMEOUT = 120
@@ -115,7 +114,7 @@ class Sandbox:
         api: The base URL of the sandbox API.
     """
 
-    def __init__(self, id: str, api: str = DEFAULT_API, token: str | None = None):
+    def __init__(self, id: str, api: str | None = None, token: str | None = None):
         """Attach to an existing sandbox by id.
 
         This makes no API call, so it does not check that the sandbox exists.
@@ -123,21 +122,25 @@ class Sandbox:
 
         Args:
             id: The id of an existing sandbox, e.g. "sbx1".
-            api: The base URL of the sandbox API. Defaults to `$SANDBOX_API`.
-            token: Sent as `Authorization: Bearer <token>` on every request,
-                if given.
+            api: The base URL of the sandbox API. Without it: `$SANDBOX_API`,
+                then `api` in ~/.config/penguinbox/config.toml, then
+                http://localhost:8000.
+            token: Sent as `Authorization: Bearer <token>` on every request.
+                Without it: `$SANDBOX_TOKEN`, then `$SANDBOX_ADMIN_KEY`, then
+                `admin_key` in the config file, then no token.
         """
         self.id = id
-        self.api = api.rstrip("/")
+        self.api = resolve_api(api).rstrip("/")
         self._url = f"{self.api}/sandboxes/{id}"
-        self._headers = auth_headers(token)
+        self._headers = auth_headers(resolve_token(token))
 
     @classmethod
     def from_env(cls) -> "Sandbox":
         """Attach to the sandbox an agent was started for.
 
         Reads `SANDBOX_ID`, `SANDBOX_API` and `SANDBOX_TOKEN`, which the agent
-        runner sets for each turn (see docs/agent_contract.md).
+        runner sets for each turn (see docs/agent_contract.md). The address
+        and token fall back as in `Sandbox()`.
 
         Returns:
             The sandbox, ready to use.
@@ -150,23 +153,21 @@ class Sandbox:
         if not sandbox_id:
             raise RuntimeError("SANDBOX_ID is not set")
 
-        api = os.environ.get("SANDBOX_API", DEFAULT_API)
-        token = os.environ.get("SANDBOX_TOKEN") or None
-
-        return cls(sandbox_id, api, token)
+        return cls(sandbox_id)
 
     def __repr__(self) -> str:
         return f"Sandbox(id={self.id!r}, api={self.api!r})"
 
     @classmethod
-    def create(cls, api: str = DEFAULT_API, token: str | None = None) -> "Sandbox":
+    def create(cls, api: str | None = None, token: str | None = None) -> "Sandbox":
         """Start a new sandbox.
 
         Blocks until the sandbox's VM has booted, for up to `CREATE_TIMEOUT` seconds.
 
         Args:
-            api: The base URL of the sandbox API. Defaults to `$SANDBOX_API`.
-            token: Sent as `Authorization: Bearer <token>`, if given.
+            api: The base URL of the sandbox API; falls back as in `Sandbox()`.
+            token: Sent as `Authorization: Bearer <token>`; falls back as in
+                `Sandbox()`.
 
         Returns:
             The new, running sandbox.
@@ -175,6 +176,7 @@ class Sandbox:
             SandboxError: 503 if no sandboxes are available.
         """
 
+        api, token = resolve_api(api), resolve_token(token)
         url = f"{api.rstrip('/')}/sandboxes"
         res = _call_api("POST", url, timeout=CREATE_TIMEOUT, headers=auth_headers(token))
         sandbox_id = res.json()["id"]

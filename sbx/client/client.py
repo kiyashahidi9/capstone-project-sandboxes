@@ -15,7 +15,7 @@ import httpx
 
 from dotenv import load_dotenv
 
-load_dotenv()   # SANDBOX_ADMIN_KEY and SANDBOX_API; before importing penguinbox, which reads SANDBOX_API when it loads
+load_dotenv()   # SANDBOX_ADMIN_KEY and SANDBOX_API
 
 from penguinbox import Sandbox, SandboxError
 

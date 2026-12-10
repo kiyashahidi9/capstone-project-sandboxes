@@ -1,6 +1,6 @@
 """
 The `penguinbox` command
-`penguinbox init <name>` makes a folder holding a working agent
+`penguinbox install` sets up the host in your gcloud project; `penguinbox init <name>` makes a folder holding a working agent
 """
 
 ## IMPORTS ##
@@ -8,9 +8,14 @@ The `penguinbox` command
 from __future__ import annotations
 
 import argparse
+import os
+import subprocess
 import sys
 from importlib import resources
+from importlib.metadata import version
 from pathlib import Path
+
+from penguinbox import config
 
 
 ## CONFIG ##
@@ -26,6 +31,13 @@ TEMPLATE_FILES = {
     ".gitignore": "gitignore",
 }
 
+# install.sh's defaults and where it keeps the host's .env; the installer reads VM_NAME and ZONE the same way
+DEFAULT_VM = "sbx-node-1"
+DEFAULT_ZONE = "us-east1-b"
+VM_USER = "sbx"
+HOST_ENV_FILE = "/home/sbx/capstone-project-sandboxes/.env"
+LOCAL_API = "http://localhost:8000"   # the host's API through the SSH tunnel
+
 
 ## THE COMMAND ##
 
@@ -40,11 +52,65 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="penguinbox", description="Persistent sandboxes for AI agents, in your own Google Cloud project.")
     commands = parser.add_subparsers(title="commands", metavar="<command>", required=True)
 
+    install = commands.add_parser("install", help="set up the host in your current gcloud project")
+    install.set_defaults(run=run_install)
+
     init = commands.add_parser("init", help="create a folder holding a working agent")
     init.add_argument("name", type=folder_name, help="the folder to create")
     init.set_defaults(run=run_init)
 
     return parser
+
+
+## INSTALL ##
+
+def run_install(args: argparse.Namespace) -> int:
+    """`penguinbox install`: runs the bundled installer for this version's tag, then saves the host's settings."""
+    code = run_installer(f"v{version('penguinbox')}")
+    if code != 0:
+        return code
+
+    vm, zone = os.environ.get("VM_NAME") or DEFAULT_VM, os.environ.get("ZONE") or DEFAULT_ZONE
+    try:
+        project = gcloud_output(["config", "get-value", "project"])
+        admin_key = host_admin_key(vm, zone)
+    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+        print(f"The host is set up, but its settings couldn't be saved: {failure_text(error)}", file=sys.stderr)
+        return EXIT_FAILED
+
+    config.save({"api": LOCAL_API, "admin_key": admin_key, "vm": vm, "zone": zone, "project": project})
+    print(f"\nSaved the host's address and admin key in {config.config_file()} (only you can read it).")
+    print("Next: create an agent with   penguinbox init my-bot")
+    return EXIT_OK
+
+
+def run_installer(tag: str) -> int:
+    """Runs the bundled install.sh for `tag` with this terminal attached, so its questions and progress show; gives its exit code."""
+    with resources.as_file(resources.files("penguinbox") / "install.sh") as installer:
+        return subprocess.call(["bash", str(installer), "--tag", tag])
+
+
+def gcloud_output(arguments: list[str]) -> str:
+    """What one gcloud command prints, stripped; raises if it fails."""
+    result = subprocess.run(["gcloud", *arguments], capture_output=True, text=True, check=True)
+    return result.stdout.strip()
+
+
+def host_admin_key(vm: str, zone: str) -> str:
+    """The admin key in the host's .env, read over SSH so it never appears on a command line or in a log."""
+    command = f"sudo grep '^SANDBOX_ADMIN_KEY=' {HOST_ENV_FILE}"
+    line = gcloud_output(["compute", "ssh", f"{VM_USER}@{vm}", f"--zone={zone}", "--quiet", f"--command={command}"])
+    key = line.partition("=")[2].strip()
+    if not key:
+        raise ValueError(f"no SANDBOX_ADMIN_KEY in {HOST_ENV_FILE} on {vm}")
+    return key
+
+
+def failure_text(error: Exception) -> str:
+    """One line saying why a step failed: gcloud's own error when it has one."""
+    if isinstance(error, subprocess.CalledProcessError) and error.stderr:
+        return error.stderr.strip().splitlines()[-1]
+    return str(error)
 
 
 ## INIT ##

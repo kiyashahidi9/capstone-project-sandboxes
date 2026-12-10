@@ -55,6 +55,7 @@ def test_the_wheel_carries_a_readme_an_mit_license_and_type_hints(wheel):
     with zipfile.ZipFile(wheel) as archive:
         names = archive.namelist()
     assert "penguinbox/py.typed" in names
+    assert "penguinbox/install.sh" in names
     assert any(name.endswith("licenses/LICENSE") for name in names)
 
 
