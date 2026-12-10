@@ -218,6 +218,22 @@ def test_prints_from_handle_reach_stdout_before_the_result(tmp_path):
     assert result.stdout.splitlines() == ["step one", json.dumps({"type": "agent_output", "text": "done"})]
 
 
+@pytest.mark.parametrize(
+    ("returned", "expected"),
+    [
+        ('ask("Which env?")', {"type": "question", "text": "Which env?"}),
+        ('"done"', {"type": "agent_output", "text": "done"}),
+    ],
+)
+def test_the_result_starts_its_own_line_after_a_partial_print(tmp_path, returned, expected):
+    path = agent_file(tmp_path, f'print("thinking", end="", flush=True)\nreturn {returned}')
+
+    result = run(path, host_env(tmp_path))
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["thinking", json.dumps(expected)]
+
+
 def test_stdout_is_line_buffered_during_the_turn(tmp_path):
     path = agent_file(tmp_path, "return str(sys.stdout.line_buffering)")
 

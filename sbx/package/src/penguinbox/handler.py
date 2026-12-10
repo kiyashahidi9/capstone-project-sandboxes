@@ -64,9 +64,28 @@ def agent(handle: Handler) -> Handler:
 
 ## ONE TURN ##
 
+class LineTracker:
+    """Stdout that remembers whether the last write ended a line, so the result line never joins a partial one."""
+
+    def __init__(self, stream):
+        self._stream = stream
+        self.at_line_start = True
+
+    def write(self, text: str) -> int:
+        """Writes to the real stdout and notes whether the text ended a line."""
+        if text:
+            self.at_line_start = text.endswith("\n")
+        return self._stream.write(text)
+
+    def __getattr__(self, name: str):
+        """Everything else (flush, line_buffering, ...) is the real stdout's."""
+        return getattr(self._stream, name)
+
+
 def run_turn(handle: Handler) -> int:
     """One turn under the agent contract; returns the exit code."""
     sys.stdout.reconfigure(line_buffering=True)
+    sys.stdout = LineTracker(sys.stdout)
 
     if not os.environ.get("SANDBOX_TOKEN"):
         print(OFF_HOST, file=sys.stderr)
@@ -105,6 +124,8 @@ def load_history(path: str | None) -> list[dict]:
 
 def report(result: object) -> int:
     """Prints what the handler returned as the contract's JSON line; returns the exit code."""
+    if not getattr(sys.stdout, "at_line_start", True):
+        print()
     if isinstance(result, Question):
         print(json.dumps({"type": "question", "text": result.text}))
     elif isinstance(result, str):
