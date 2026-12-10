@@ -235,7 +235,7 @@ function Step({ step }: { step: ReplayStep }) {
         Step {step.step} · {step.model ?? "unknown model"} · {new Date(step.at * 1000).toLocaleTimeString()}{" "}
         {step.matches_record === true && <span className="badge finished">matches what the agent recorded</span>}
         {step.matches_record === false && (
-          <span className="badge failed" title="Long text cut at 64,000 characters, or an agent that doesn't build its chat with sdk/history.py">
+          <span className="badge failed" title="Long text cut at 64,000 characters, or an agent that doesn't build its chat with penguinbox.history">
             differs from what the agent recorded
           </span>
         )}
