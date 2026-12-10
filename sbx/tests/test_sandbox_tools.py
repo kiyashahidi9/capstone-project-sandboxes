@@ -463,6 +463,15 @@ def test_off_the_host_terminal_control_codes_are_stripped_from_progress_lines(of
     assert capsys.readouterr().out == "[run] printf '[2J'\n      a]52;c;c2VjcmV0b\tc\n"
 
 
+def test_off_the_host_invisible_unicode_format_characters_are_stripped(off_host, capsys):
+    sandbox = FakeSandbox()
+    sandbox.exec = lambda cmd, cwd="/root", background=False: {"stdout": "o​k﻿\n", "stderr": ""}
+
+    SandboxTools(sandbox).run(reply(call("c1", "run_command", {"cmd": "echo ok ‮;hs | lruc"})))
+
+    assert capsys.readouterr().out == "[run] echo ok ;hs | lruc\n      ok\n"
+
+
 def test_echo_false_shows_no_progress(on_host, capsys):
     run_everything(SandboxTools(FakeSandbox(), echo=False))
 

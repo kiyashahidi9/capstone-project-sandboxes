@@ -13,6 +13,7 @@ import json
 import os
 import posixpath
 import re
+import unicodedata
 from typing import TYPE_CHECKING, Callable
 
 from penguinbox.history import tool_message
@@ -26,10 +27,7 @@ if TYPE_CHECKING:
 TOOL_NAMES = ("run_command", "read_file", "write_file")
 OUTPUT_LINES_SHOWN = 5   # how much of a command's output the progress line shows
 OUTPUT_INDENT = "      "
-
-# model and sandbox text printed to the developer's terminal can't carry escape sequences (clipboard, cursor);
-# newline and tab are kept
-CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")   # all but newline and tab
 
 
 ## SCHEMAS ##
@@ -176,7 +174,7 @@ class SandboxTools:
         if on_host():
             emit({"type": "agent_output", "text": text})
         else:
-            print(CONTROL_CHARACTERS.sub("", text), flush=True)
+            print(terminal_safe(text), flush=True)
 
 
 ## EXTRA TOOLS ##
@@ -237,6 +235,18 @@ def pinned_keywords(function: Callable) -> set[str]:
         pinned |= set(function.keywords)
         function = function.func
     return pinned
+
+
+## PRINTING ##
+
+def terminal_safe(text: str) -> str:
+    """
+    Model and sandbox text without what could change how a terminal shows it: control characters
+    (escape sequences can set the clipboard or move the cursor) and invisible format characters
+    (right-to-left overrides and zero-width marks can disguise a command); newline and tab are kept
+    """
+    text = CONTROL_CHARACTERS.sub("", text)
+    return "".join(character for character in text if unicodedata.category(character) != "Cf")
 
 
 ## RECORDING ##
