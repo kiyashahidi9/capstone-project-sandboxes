@@ -84,7 +84,7 @@ Whatever you return is sent to the user. Anything you `print()` along the way sh
 
 ## 4. Add your API key
 
-Open `secrets.env` and add your key:
+Open `secrets.env`, remove the `#` from the `OPENAI_API_KEY` line, and put in your key:
 
 ```
 OPENAI_API_KEY=sk-...
