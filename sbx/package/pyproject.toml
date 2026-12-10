@@ -1,0 +1,18 @@
+[project]
+name = "penguinbox"
+version = "0.1.0"
+description = "Persistent sandboxes for AI agents, running in your own Google Cloud project"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.28.1",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/penguinbox"]

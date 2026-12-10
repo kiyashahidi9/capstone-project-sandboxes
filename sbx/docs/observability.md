@@ -9,7 +9,7 @@ Nothing new is stored. Everything is read from the existing `events` table in `s
 | Piece | Where | Does |
 |-------|-------|------|
 | Step events | Agent → runner | The agent prints `llm_request`, `llm_response`, `tool_started` and `tool_completed` lines ([agent contract](agent_contract.md)). The example agent does this |
-| Shared history | `sdk/history.py` | Rebuilds the chat from events. The example agent builds its context with it, and so does replay |
+| Shared history | `penguinbox.history` (`package/src/penguinbox/history.py`) | Rebuilds the chat from events. The example agent builds its context with it, and so does replay |
 | Agent version | `runner/runner.py` | `turn_started` stores `agent_cmd` and `agent_hash`, for the team only |
 | Failure cause | `runner/runner.py` | A failed turn's `turn_failed` gets a `cause` |
 | Turns and replay | `api/observability.py` | Groups events into turns, sums each one up, and replays its model calls |
@@ -29,7 +29,7 @@ Nothing new is stored. Everything is read from the existing `events` table in `s
 Replay rebuilds what the model was sent at each step, from events alone. It never calls the model or runs a tool.
 
 - **One version of history:** the agent builds its chat with `chat_from_events` and adds every reply and result in their recorded form. Replay rebuilds with the same function, so it shows exactly what the model got, across turns too.
-- **`matches_record`:** compares the rebuild with the messages the agent recorded in `llm_request`. `false` means the record was cut (64,000 characters) or the agent doesn't use `sdk/history.py`. `null` means the agent recorded no messages.
+- **`matches_record`:** compares the rebuild with the messages the agent recorded in `llm_request`. `false` means the record was cut (64,000 characters) or the agent doesn't use `penguinbox.history`. `null` means the agent recorded no messages.
 - **Turns without steps:** an agent that doesn't print steps has its `agent_output` lines used as its replies in later turns, and its own turns have no replay steps.
 
 ## Choices

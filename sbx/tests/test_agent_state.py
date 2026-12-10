@@ -1,10 +1,10 @@
-"""Playback of stored turns (sdk/history.py). The model and the tools are not called."""
+"""Playback of stored turns (penguinbox.history). The model and the tools are not called."""
 
 import json
 
 from api.models import EventType
 from runner.agent_state import messages_through
-from sdk.history import TURN_ENDED_EARLY, assistant_message, tool_message
+from penguinbox.history import TURN_ENDED_EARLY, assistant_message, tool_message
 
 
 def event(kind: EventType, data: dict) -> dict:

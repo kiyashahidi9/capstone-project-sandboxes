@@ -1,0 +1,85 @@
+"""The penguinbox package builds on its own, installs into an empty venv, and is what the host's agent venv gets."""
+
+import shutil
+import subprocess
+import sys
+import zipfile
+from email.parser import Parser
+from pathlib import Path
+
+import pytest
+
+SBX_DIR = Path(__file__).resolve().parents[1]
+PACKAGE_DIR = SBX_DIR / "package"
+SETUP_AGENTS = SBX_DIR / "scripts" / "setup_agents.sh"
+
+pytestmark = pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv to build and install")
+
+
+@pytest.fixture(scope="module")
+def dist(tmp_path_factory) -> Path:
+    out = tmp_path_factory.mktemp("dist")
+    subprocess.run(["uv", "build", "--quiet", "--out-dir", str(out), str(PACKAGE_DIR)], check=True)
+    return out
+
+
+@pytest.fixture(scope="module")
+def wheel(dist) -> Path:
+    (path,) = dist.glob("penguinbox-0.1.0-*.whl")
+    return path
+
+
+def metadata(wheel: Path):
+    with zipfile.ZipFile(wheel) as archive:
+        name = next(entry for entry in archive.namelist() if entry.endswith(".dist-info/METADATA"))
+        return Parser().parsestr(archive.read(name).decode())
+
+
+def test_the_build_makes_a_penguinbox_wheel_and_sdist(dist, wheel):
+    assert (dist / "penguinbox-0.1.0.tar.gz").exists()
+    meta = metadata(wheel)
+    assert meta["Name"] == "penguinbox"
+    assert meta["Version"] == "0.1.0"
+
+
+def test_httpx_is_the_only_requirement(wheel):
+    requirements = metadata(wheel).get_all("Requires-Dist") or []
+    assert [requirement.split()[0].split(">")[0].split("=")[0] for requirement in requirements] == ["httpx"]
+
+
+def test_the_wheel_carries_a_readme_an_mit_license_and_type_hints(wheel):
+    meta = metadata(wheel)
+    assert meta["License-Expression"] == "MIT"
+    assert meta["Description-Content-Type"] == "text/markdown"
+    assert "penguinbox" in meta.get_payload()
+    with zipfile.ZipFile(wheel) as archive:
+        names = archive.namelist()
+    assert "penguinbox/py.typed" in names
+    assert any(name.endswith("licenses/LICENSE") for name in names)
+
+
+def test_it_installs_and_imports_in_a_venv_with_nothing_else(wheel, tmp_path):
+    venv = tmp_path / "venv"
+    subprocess.run(["uv", "venv", "--quiet", "--python", sys.executable, str(venv)], check=True)
+    python = venv / "bin" / "python"
+    subprocess.run(["uv", "pip", "install", "--quiet", "--python", str(python), str(wheel)], check=True)
+
+    script = (
+        "from penguinbox import Sandbox, SandboxError\n"
+        "from penguinbox.history import chat_from_events, assistant_message, tool_message\n"
+        "import importlib.util\n"
+        "assert importlib.util.find_spec('sdk') is None\n"
+        "assert importlib.util.find_spec('fastapi') is None\n"
+        "print(Sandbox.__name__, SandboxError.__name__)\n"
+    )
+    result = subprocess.run([str(python), "-I", "-c", script], cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["Sandbox", "SandboxError"]
+
+
+def test_the_hosts_agent_venv_gets_penguinbox_and_openai():
+    script = SETUP_AGENTS.read_text()
+    assert '"$SBX_DIR/package"' in script
+    assert "persistent-sandboxes" not in script
+    assert "import openai, penguinbox" in script
+    assert "sdk.sandbox" not in script

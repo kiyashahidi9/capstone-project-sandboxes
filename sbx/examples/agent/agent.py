@@ -15,8 +15,16 @@ import sys
 
 from openai import OpenAI
 
-from sdk.history import assistant_message, chat_from_events, tool_message
-from sdk.sandbox import Sandbox
+# run by hand, it reads .env like before; on the host the runner sets its environment,
+# and the agent venv has no python-dotenv (a locked-down agent can't read .env anyway)
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except (ImportError, OSError):
+    pass
+
+from penguinbox import Sandbox
+from penguinbox.history import assistant_message, chat_from_events, tool_message
 
 
 def load_build_tools():
@@ -132,7 +140,7 @@ def run_turn(task: str, sandbox: Sandbox, client: OpenAI, history: list[dict]) -
     """
     Does one turn: the task, with the earlier events in history
     prints each model call and tool result before the next side effect
-    builds its chat with sdk/history.py, the same code replay uses, so the record matches what the model was sent
+    builds its chat with penguinbox.history, the same code replay uses, so the record matches what the model was sent
     returns the exit code: 0 when finished, 1 when it gave up
     """
     messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]

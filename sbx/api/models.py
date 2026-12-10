@@ -270,7 +270,7 @@ class ReplayTool(BaseModel):
 
 
 class ReplayStep(BaseModel):
-    """One model call in a turn, rebuilt from events with sdk/history.py."""
+    """One model call in a turn, rebuilt from events with penguinbox.history."""
 
     step: int                       # 1, 2, 3, ... within the turn
     seq: int                        # the llm_request event's seq

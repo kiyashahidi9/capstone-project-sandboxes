@@ -3,7 +3,7 @@
 import httpx
 import pytest
 
-from sdk.sandbox import Sandbox, SandboxError
+from penguinbox import Sandbox, SandboxError
 
 
 SANDBOX_ID = "sbx_" + "a" * 32

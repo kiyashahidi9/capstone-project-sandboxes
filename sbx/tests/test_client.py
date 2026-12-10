@@ -18,7 +18,7 @@ from api import db
 from api.main import app
 from api.models import SandboxState
 from client import client as chat
-from sdk import sandbox as sdk
+from penguinbox import Sandbox
 
 
 AGENT = """
@@ -74,9 +74,9 @@ def api(tmp_path, monkeypatch):
     if not server.started:
         raise RuntimeError("the test API did not start")
 
-    original_create = sdk.Sandbox.create.__func__
+    original_create = Sandbox.create.__func__
     monkeypatch.setattr(
-        sdk.Sandbox,
+        Sandbox,
         "create",
         classmethod(lambda cls, token=None: original_create(cls, api=f"http://127.0.0.1:{port}", token=token)),
     )

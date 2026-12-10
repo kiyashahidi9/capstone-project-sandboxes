@@ -12,7 +12,7 @@
 #   1. User sbx-agent: the agent runs as it, never as root
 #   2. /opt/agents: the example agent and the guardrail check, owned by root, readable by sbx-agent
 #      (+ the client's folder in /opt/agents/<name>)
-#   3. /opt/agents/.venv on the system python3, with openai and the SDK
+#   3. /opt/agents/.venv on the system python3, with openai and penguinbox (the SDK)
 #      (the repo's .venv uses uv's Python under /home, which the locked-down agent can't see)
 #      (+ rebuilt from scratch with the client's requirements.txt)
 #   4. /var/lib/sbx-turns: history and env files for each turn
@@ -163,8 +163,8 @@ log "3. agent venv -> $AGENTS_DIR/.venv"
 export UV_PYTHON_DOWNLOADS=never   # the system python3, never one under a home folder
 if [[ -n $AGENT_SRC ]]; then rm -rf "$AGENTS_DIR/.venv"; fi   # fresh, so an older agent's libraries don't linger
 [[ -x $VENV_PYTHON ]] || "$UV" venv -q --python /usr/bin/python3 "$AGENTS_DIR/.venv"
-# a normal (not editable) install copies the SDK into the venv
-"$UV" pip install -q --python "$VENV_PYTHON" --reinstall-package persistent-sandboxes "$SBX_DIR"
+# a normal (not editable) install copies penguinbox into the venv; openai is for the example agent
+"$UV" pip install -q --python "$VENV_PYTHON" --reinstall-package penguinbox "$SBX_DIR/package" openai
 if [[ -n $AGENT_SRC ]]; then install_agent_requirements; fi
 chmod -R go-w,a+rX "$AGENTS_DIR/.venv"
 
@@ -199,7 +199,7 @@ check() { local d=$1; shift
   if "$@" &>/dev/null; then echo "  [x] $d"; else echo "  [ ] $d"; FAILS=$((FAILS + 1)); fi; }
 check "user $AGENT_USER exists"                id "$AGENT_USER"
 check "agent installed in $AGENTS_DIR"         test -s "$AGENTS_DIR/agent.py"
-check "$AGENT_USER can import openai and sdk"  sudo -u "$AGENT_USER" "$AGENTS_DIR/.venv/bin/python" -c "import openai, sdk.sandbox"
+check "$AGENT_USER can import openai and penguinbox"  sudo -u "$AGENT_USER" "$AGENTS_DIR/.venv/bin/python" -c "import openai, penguinbox"
 check ".env is root only (600)"                test "$(stat -c %a:%U "$ENV_FILE")" = 600:root
 check "$AGENT_USER can't read .env"            bash -c "! sudo -u $AGENT_USER cat '$ENV_FILE'"
 check ".env holds no provider key"             bash -c "! grep -qE '^$OLD_KEY_NAME=' '$ENV_FILE'"

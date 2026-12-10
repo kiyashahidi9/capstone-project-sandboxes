@@ -10,7 +10,7 @@ reads stored events only: nothing here records anything
 from __future__ import annotations
 
 from api.models import Event, EventType, FailureCause, ReplayStep, ReplayTool, TurnStatus, TurnSummary
-from sdk.history import chat_from_events
+from penguinbox.history import chat_from_events
 
 
 ## CONFIG ##
@@ -187,7 +187,7 @@ def unfinished_step(events: list[Event]) -> Event | None:
 def replay_turn(events: list[Event], turn: int) -> list[ReplayStep] | None:
     """
     Every model call in a turn: what the model was sent, what it answered, and what its tools returned
-    rebuilt from events with sdk/history.py, the same code the example agent builds its chat with
+    rebuilt from events with penguinbox.history, the same code the example agent builds its chat with
     calls nothing; None if there is no such turn
     """
     turn_events = events_in_turn(events, turn)

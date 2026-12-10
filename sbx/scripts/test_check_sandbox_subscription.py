@@ -22,9 +22,11 @@ from pathlib import Path
 
 import httpx
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # sbx/, so `import sdk` works
+from dotenv import load_dotenv
 
-from sdk.sandbox import Sandbox, SandboxError
+load_dotenv()   # before importing penguinbox, which reads SANDBOX_API when it loads
+
+from penguinbox import Sandbox, SandboxError
 
 
 TASKS: list[str] = [

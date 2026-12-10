@@ -6,7 +6,7 @@ How to hand us your agent. Your agent is a **command**. We run it once for each 
 |---|---|
 | **How we start it** | The command in `AGENT_CMD` (e.g. `python /opt/agents/agent.py`), once per message, as a fresh process |
 | **What it gets** | The new message on **stdin**, plus the environment variables below |
-| **How it works on the sandbox** | Our SDK (`sdk/sandbox.py`) or plain HTTP to `SANDBOX_API` with `Authorization: Bearer $SANDBOX_TOKEN`. Only the exec and files routes, and only for its own sandbox |
+| **How it works on the sandbox** | Our SDK (`penguinbox`, installed in the agent's venv) or plain HTTP to `SANDBOX_API` with `Authorization: Bearer $SANDBOX_TOKEN`. Only the exec and files routes, and only for its own sandbox |
 | **How it reports progress** | Every line it prints on **stdout** becomes an event the user sees |
 | **How it ends a turn** | It exits. Exit code `0` = finished; anything else = failed (we save the last 50 lines of stderr) |
 | **Limits** | 30 min per turn, 2 GB memory, one CPU, no root, no access to the host's files. It runs as `sbx-agent` with a read-only filesystem and its own private `/tmp`. Do real work in the sandbox, not on the host |
@@ -59,7 +59,7 @@ Anything else (files, models, account calls) gets 403. A missing key gets 401 sa
 ]
 ```
 
-To rebuild the conversation, use `chat_from_events(history)` from `sdk/history.py`. It gives OpenAI chat messages from `user_message`, `llm_response`, `tool_completed` and `question`, or from `agent_output` for turns with no steps. Replay uses the same function, so building your chat with it (and adding each reply with `assistant_message` and each result with `tool_message`) makes replay show exactly what your model was sent.
+To rebuild the conversation, use `chat_from_events(history)` from `penguinbox.history`. It gives OpenAI chat messages from `user_message`, `llm_response`, `tool_completed` and `question`, or from `agent_output` for turns with no steps. Replay uses the same function, so building your chat with it (and adding each reply with `assistant_message` and each result with `tool_message`) makes replay show exactly what your model was sent.
 
 ## Output
 
@@ -90,7 +90,7 @@ The steps are stored so a run can be inspected. Replay walks these rows in order
 
 ```python
 import sys
-from sdk.sandbox import Sandbox
+from penguinbox import Sandbox
 
 message = sys.stdin.read()
 sandbox = Sandbox.from_env()
