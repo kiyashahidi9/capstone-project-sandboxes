@@ -140,8 +140,8 @@ class SandboxTools:
             raise ValueError("tool arguments are not a JSON object")
 
         if name in extra:
-            refuse_unnamed_arguments(name, extra[name], arguments)
             self.say(f"[{name}]")
+            refuse_unnamed_arguments(name, extra[name], arguments)
             return refuse_unfinished(name, extra[name](**arguments))
         if name not in self.names:
             raise ValueError(f"unknown tool {name}")

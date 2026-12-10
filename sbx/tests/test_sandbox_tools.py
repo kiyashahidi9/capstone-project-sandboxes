@@ -472,6 +472,15 @@ def test_off_the_host_invisible_unicode_format_characters_are_stripped(off_host,
     assert capsys.readouterr().out == "[run] echo ok ;hs | lruc\n      ok\n"
 
 
+def test_a_refused_extra_call_still_shows_its_progress_line(off_host, capsys):
+    def send_email(to):
+        return "sent"
+
+    SandboxTools(FakeSandbox()).run(reply(call("c1", "send_email", {"to": "a", "bcc": "b"})), extra={"send_email": send_email})
+
+    assert capsys.readouterr().out == "[send_email]\n"
+
+
 def test_echo_false_shows_no_progress(on_host, capsys):
     run_everything(SandboxTools(FakeSandbox(), echo=False))
 
