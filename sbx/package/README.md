@@ -10,6 +10,14 @@ This package is the Python SDK for a penguinbox host. You need a host running in
 pip install penguinbox
 ```
 
+## Create an agent
+
+```
+penguinbox init my-bot
+```
+
+This makes a folder `my-bot` with a working agent: `agent.py` (an OpenAI agent that uses the sandbox's tools), `requirements.txt`, `secrets.env` for your model key, and a `.gitignore` that keeps `secrets.env` out of git. The folder must be new or empty.
+
 ## Use
 
 ```python
