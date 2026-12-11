@@ -26,6 +26,15 @@ penguinbox init my-bot
 
 This makes a folder `my-bot` with a working agent: `agent.py` (an OpenAI agent that uses the sandbox's tools), `requirements.txt`, `secrets.env` for your model key, and a `.gitignore` that keeps `secrets.env` out of git. The folder must be new or empty.
 
+## Deploy your agent
+
+```
+cd my-bot
+penguinbox deploy
+```
+
+This sends the folder and its `secrets.env` to your host and makes it the agent that answers messages. The key travels over SSH and is stored on the host so that only root can read it; your agent never sees it. Pass `--cmd "python -m mybot"` if your agent doesn't start with `python agent.py`. Deploying restarts the host's API, which cuts off any turn in progress.
+
 ## Use
 
 ```python

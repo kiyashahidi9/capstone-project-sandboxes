@@ -1,7 +1,7 @@
 """
 The `penguinbox` command
 `penguinbox install` sets up the host in your gcloud project; `penguinbox init <name>` makes a folder holding a working agent;
-`penguinbox tunnel` keeps a tunnel to the host open
+`penguinbox tunnel` keeps a tunnel to the host open; `penguinbox deploy [folder]` makes an agent folder the host's agent
 """
 
 ## IMPORTS ##
@@ -38,6 +38,7 @@ DEFAULT_VM = "sbx-node-1"
 DEFAULT_ZONE = "us-east1-b"
 VM_USER = "sbx"
 HOST_ENV_FILE = "/home/sbx/capstone-project-sandboxes/.env"
+DEFAULT_AGENT_COMMAND = "python agent.py"
 
 
 ## THE COMMAND ##
@@ -59,6 +60,11 @@ def build_parser() -> argparse.ArgumentParser:
     tunnel = commands.add_parser("tunnel", help="keep a tunnel to the host open until Ctrl-C")
     tunnel.set_defaults(run=run_tunnel)
 
+    deploy = commands.add_parser("deploy", help="make an agent folder (and its secrets.env) the host's agent")
+    deploy.add_argument("folder", nargs="?", default=".", help="the agent's folder (default: this one)")
+    deploy.add_argument("--cmd", help='how to start it from inside its folder (default: "python agent.py")')
+    deploy.set_defaults(run=run_deploy)
+
     init = commands.add_parser("init", help="create a folder holding a working agent")
     init.add_argument("name", type=folder_name, help="the folder to create")
     init.set_defaults(run=run_init)
@@ -70,7 +76,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def run_install(args: argparse.Namespace) -> int:
     """`penguinbox install`: runs the bundled installer for this version's tag, then saves the host's settings."""
-    code = run_installer(f"v{version('penguinbox')}")
+    code = run_installer(package_tag())
     if code != 0:
         return code
 
@@ -89,10 +95,15 @@ def run_install(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def run_installer(tag: str) -> int:
+def package_tag() -> str:
+    """The git tag of this package's version, which the host installs."""
+    return f"v{version('penguinbox')}"
+
+
+def run_installer(tag: str, *options: str, env: dict[str, str] | None = None) -> int:
     """Runs the bundled install.sh for `tag` with this terminal attached, so its questions and progress show; gives its exit code."""
     with resources.as_file(resources.files("penguinbox") / "install.sh") as installer:
-        return subprocess.call(["bash", str(installer), "--tag", tag])
+        return subprocess.call(["bash", str(installer), "--tag", tag, *options], env=env)
 
 
 def gcloud_output(arguments: list[str]) -> str:
@@ -118,6 +129,49 @@ def failure_text(error: Exception) -> str:
     if isinstance(error, OSError) and error.strerror:
         return f"{error.strerror}: {error.filename}" if error.filename else error.strerror
     return str(error)
+
+
+## DEPLOY ##
+
+def run_deploy(args: argparse.Namespace) -> int:
+    """`penguinbox deploy [folder] [--cmd ...]`: installs the folder on the saved host, with its secrets.env, as the agent that answers messages."""
+    saved = config.load()
+    folder = Path(args.folder).resolve()
+    problem = deploy_problem(saved, folder, args.cmd)
+    if problem:
+        print(problem, file=sys.stderr)
+        return EXIT_FAILED
+    if not (folder / "secrets.env").is_file():
+        print(f"warning: {folder.name} has no secrets.env, so its model calls will be refused until you add one and deploy again.",
+              file=sys.stderr)
+
+    command = args.cmd or DEFAULT_AGENT_COMMAND
+    code = run_installer(package_tag(), "--agent", str(folder), "--cmd", command, env=saved_host_env(saved))
+    if code != 0:
+        return code
+
+    print(f"\ndeployed {folder.name}: the next message any client sends runs it.")
+    print("Try it with   penguinbox chat")
+    return EXIT_OK
+
+
+def deploy_problem(saved: dict[str, str], folder: Path, command: str | None) -> str | None:
+    """Why the folder can't be deployed (no saved host, no folder, nothing to start), or None if it can."""
+    if not saved.get("api"):
+        return "No host is set up on this computer: run `penguinbox install` first."
+    if not folder.is_dir():
+        return f"{folder} isn't a folder, so there's nothing to deploy."
+    if command is None and not (folder / "agent.py").is_file():
+        return f"{folder.name} has no agent.py: add one, or say how to start your agent with --cmd \"python -m mybot\"."
+    return None
+
+
+def saved_host_env(saved: dict[str, str]) -> dict[str, str]:
+    """The environment for the installer, pointed at the saved VM, zone and project rather than gcloud's current ones."""
+    env = dict(os.environ)
+    names = {"vm": "VM_NAME", "zone": "ZONE", "project": "CLOUDSDK_CORE_PROJECT"}
+    env.update({variable: saved[field] for field, variable in names.items() if saved.get(field)})
+    return env
 
 
 ## TUNNEL ##

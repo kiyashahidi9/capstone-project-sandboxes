@@ -17,15 +17,18 @@ FAKE_GCLOUD = r'''#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_LOG"
 case "$1 $2" in
   "auth list") [[ -n $FAKE_LOGGED_OUT ]] || echo dev@example.com ;;
-  "config get-value") echo "${FAKE_PROJECT:-proj}" ;;
+  "config get-value") echo "${CLOUDSDK_CORE_PROJECT:-${FAKE_PROJECT:-proj}}" ;;
   "billing projects") echo "${FAKE_BILLING:-True}" ;;
   "compute instances")
-    if [[ $3 == describe && $* == *serviceAccounts* ]]; then echo "sbx-host@${FAKE_PROJECT:-proj}.iam.gserviceaccount.com"; fi ;;
+    if [[ $3 == describe && $* == *serviceAccounts* ]]; then echo "sbx-host@${CLOUDSDK_CORE_PROJECT:-${FAKE_PROJECT:-proj}}.iam.gserviceaccount.com"; fi ;;
   "compute ssh")
     for arg in "$@"; do [[ $arg == --command=* ]] && command=${arg#--command=}; done
     printf 'ssh: %s\n' "${command//$'\n'/ }" >> "$FAKE_LOG"
     case $command in
       whoami) echo sbx ;;
+      *"tar -xzf - -C "*)
+        target=${command#*-C }
+        mkdir -p "$FAKE_VM$target"; tar -xzf - -C "$FAKE_VM$target" ;;
       *"umask 077 && cat > "*)
         target=${command#*cat > }; target=${target%\'*}
         mkdir -p "$FAKE_VM$(dirname "$target")"; cat > "$FAKE_VM$target" ;;
