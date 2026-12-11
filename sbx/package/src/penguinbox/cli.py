@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 from importlib import resources
@@ -39,6 +40,10 @@ DEFAULT_ZONE = "us-east1-b"
 VM_USER = "sbx"
 HOST_ENV_FILE = "/home/sbx/capstone-project-sandboxes/.env"
 DEFAULT_AGENT_COMMAND = "python agent.py"
+# setup_agents.sh's rules for an agent, checked here too so a bad folder or command fails before the install, not after;
+# the folder name also goes unquoted into a remote sudo command, so this rule keeps it from running anything
+AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+AGENT_PYTHON = ("python", "python3")
 
 
 ## THE COMMAND ##
@@ -141,9 +146,7 @@ def run_deploy(args: argparse.Namespace) -> int:
     if problem:
         print(problem, file=sys.stderr)
         return EXIT_FAILED
-    if not (folder / "secrets.env").is_file():
-        print(f"warning: {folder.name} has no secrets.env, so its model calls will be refused until you add one and deploy again.",
-              file=sys.stderr)
+    has_secrets = warn_if_no_secrets(folder)
 
     command = args.cmd or DEFAULT_AGENT_COMMAND
     code = run_installer(package_tag(), "--agent", str(folder), "--cmd", command, env=saved_host_env(saved))
@@ -152,7 +155,18 @@ def run_deploy(args: argparse.Namespace) -> int:
 
     print(f"\ndeployed {folder.name}: the next message any client sends runs it.")
     print("Try it with   penguinbox chat")
+    if not has_secrets:
+        print(f"To give it a key, add {folder.name}/secrets.env and run `penguinbox deploy` again "
+              "(not the installer's --update-secrets line above).", file=sys.stderr)
     return EXIT_OK
+
+
+def warn_if_no_secrets(folder: Path) -> bool:
+    """Whether the folder has a secrets.env; warns that model calls will be refused when it doesn't."""
+    if (folder / "secrets.env").is_file():
+        return True
+    print(f"warning: {folder.name} has no secrets.env, so its model calls will be refused.", file=sys.stderr)
+    return False
 
 
 def deploy_problem(saved: dict[str, str], folder: Path, command: str | None) -> str | None:
@@ -161,8 +175,21 @@ def deploy_problem(saved: dict[str, str], folder: Path, command: str | None) -> 
         return "No host is set up on this computer: run `penguinbox install` first."
     if not folder.is_dir():
         return f"{folder} isn't a folder, so there's nothing to deploy."
+    if not AGENT_NAME.fullmatch(folder.name):
+        return f"The folder's name, {folder.name!r}, must be letters, digits, . _ or - (starting with a letter or digit): rename it and deploy again."
     if command is None and not (folder / "agent.py").is_file():
         return f"{folder.name} has no agent.py: add one, or say how to start your agent with --cmd \"python -m mybot\"."
+    return command_problem(folder, command or DEFAULT_AGENT_COMMAND)
+
+
+def command_problem(folder: Path, command: str) -> str | None:
+    """Why the host would refuse to start the agent with `command` (not python, or a .py file not in the folder), or None."""
+    words = command.split()
+    if not words or words[0] not in AGENT_PYTHON:
+        return f"--cmd must start with python or python3 (only Python agents for now): {command!r}"
+    missing = [word for word in words[1:] if word.endswith(".py") and not (folder / word).is_file()]
+    if missing:
+        return f"{missing[0]} isn't in {folder.name}, so --cmd {command!r} can't start it."
     return None
 
 

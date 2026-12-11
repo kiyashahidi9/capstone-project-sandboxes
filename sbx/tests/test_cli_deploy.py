@@ -18,13 +18,17 @@ UPLOAD = Path("home/sbx/agent-upload")
 SAVED = 'api = "http://127.0.0.1:8000"\nadmin_key = "admin-key"\nvm = "saved-vm"\nzone = "europe-west1-b"\nproject = "saved-proj"\n'
 
 
+def save_config(tmp_path) -> None:
+    config = tmp_path / "home" / ".config" / "penguinbox" / "config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text(SAVED)
+
+
 @pytest.fixture
 def host(tmp_path):
     """The fake host with a saved config; gives the environment for running penguinbox."""
     env = fake_host(tmp_path, tags=TAG)
-    config = tmp_path / "home" / ".config" / "penguinbox" / "config.toml"
-    config.parent.mkdir(parents=True)
-    config.write_text(SAVED)
+    save_config(tmp_path)
     return env
 
 
@@ -80,11 +84,34 @@ def test_without_agent_py_or_cmd_it_says_what_to_add(host, tmp_path):
     assert log(tmp_path) == []
 
 
+@pytest.mark.parametrize("name", ["My Agent", "bot$(touch pwned)", "x;id", "-bot"])
+def test_a_folder_name_the_host_cannot_take_safely_is_refused_before_anything_runs(host, tmp_path, name):
+    agent_folder(tmp_path, name=name)
+
+    result = deploy(host, "--", name, cwd=tmp_path)
+
+    assert result.returncode != 0
+    assert "letters, digits" in result.stderr
+    assert log(tmp_path) == []
+
+
+@pytest.mark.parametrize("command, message", [
+    ("node index.js", "python"),
+    ("python missing.py", "missing.py"),
+])
+def test_a_start_command_the_host_would_reject_is_refused_before_anything_runs(host, tmp_path, command, message):
+    agent_folder(tmp_path)
+
+    result = deploy(host, "my-bot", "--cmd", command, cwd=tmp_path)
+
+    assert result.returncode != 0
+    assert message in result.stderr
+    assert log(tmp_path) == []
+
+
 def test_a_failing_installer_shows_its_output(tmp_path):
     env = fake_host(tmp_path, tags=TAG, billing="False")
-    config = tmp_path / "home" / ".config" / "penguinbox" / "config.toml"
-    config.parent.mkdir(parents=True)
-    config.write_text(SAVED)
+    save_config(tmp_path)
     agent_folder(tmp_path)
 
     result = deploy(env, "my-bot", cwd=tmp_path)
@@ -134,6 +161,8 @@ def test_a_folder_without_secrets_env_is_deployed_with_a_warning(host, tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "secrets.env" in result.stderr and "refused" in result.stderr
     assert "deployed my-bot" in result.stdout
+    last = result.stderr.strip().splitlines()[-1]       # after the installer's own hint, which names install.sh
+    assert "penguinbox deploy" in last and "--update-secrets" in last
 
 
 def test_the_folder_from_init_deploys_with_no_flags_from_inside_it(host, tmp_path):
