@@ -1,5 +1,6 @@
 """The penguinbox package builds on its own, installs into an empty venv, and is what the host's agent venv gets."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -155,3 +156,20 @@ def test_building_without_the_dashboards_build_fails_saying_how_to_build_it(tmp_
 
     assert result.returncode != 0
     assert "npm run build" in result.stdout + result.stderr
+
+
+def test_the_hosts_install_of_the_package_works_without_a_dashboard_build(tmp_path):
+    # the VM installs penguinbox from a fresh clone, where the dashboard was never built and Node isn't installed
+    [line] = [line for line in SETUP_AGENTS.read_text().splitlines() if "pip install" in line and '"$SBX_DIR/package"' in line]
+    package = package_copy(tmp_path / "repo", dashboard=False)
+    venv = tmp_path / "venv"
+    subprocess.run(["uv", "venv", "--quiet", "--python", sys.executable, str(venv)], check=True)
+    command = line.replace(" openai", "")              # the host also installs openai; not needed to test the build
+    env = {**os.environ, "UV": "uv", "VENV_PYTHON": str(venv / "bin" / "python"), "SBX_DIR": str(package.parent)}
+
+    result = subprocess.run(["bash", "-c", command], env=env, capture_output=True, text=True)
+
+    assert result.returncode == 0, result.stderr
+    check = subprocess.run([str(venv / "bin" / "python"), "-I", "-c", "from penguinbox import dashboard; print(dashboard.built_files())"],
+                           cwd=tmp_path, capture_output=True, text=True)
+    assert check.stdout.strip() == "None"

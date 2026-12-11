@@ -166,7 +166,8 @@ if [[ -n $AGENT_SRC ]]; then rm -rf "$AGENTS_DIR/.venv"; fi   # fresh, so an old
 # hosts set up before penguinbox have the old SDK wheel here; a no-op on new hosts
 "$UV" pip uninstall -q --python "$VENV_PYTHON" persistent-sandboxes
 # a normal (not editable) install copies penguinbox into the venv; openai is for the example agent
-"$UV" pip install -q --python "$VENV_PYTHON" --reinstall-package penguinbox "$SBX_DIR/package" openai
+# PENGUINBOX_NO_DASHBOARD: this clone has no dashboard build (and no Node), and agents don't serve it
+PENGUINBOX_NO_DASHBOARD=1 "$UV" pip install -q --python "$VENV_PYTHON" --reinstall-package penguinbox "$SBX_DIR/package" openai
 if [[ -n $AGENT_SRC ]]; then install_agent_requirements; fi
 chmod -R go-w,a+rX "$AGENTS_DIR/.venv"
 

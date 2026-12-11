@@ -58,7 +58,7 @@ This starts a new sandbox and sends each line you type to your agent, showing it
 penguinbox dashboard
 ```
 
-This opens the dashboard in your browser: every sandbox, each turn's timeline of messages, model calls and tool steps, and a replay of what the model was sent at each step. It runs on your computer at `http://127.0.0.1:5173` and adds your admin key to its requests to the host, so the key never reaches the browser. Ctrl-C stops it.
+This opens the dashboard in your browser: every sandbox, each turn's timeline of messages, model calls and tool steps, and a replay of what the model was sent at each step. It runs on your computer at `http://127.0.0.1:5173`, or the next free port, and prints the address. It adds your admin key to its requests to the host, so the key never reaches the browser. Ctrl-C stops it.
 
 ## Use
 

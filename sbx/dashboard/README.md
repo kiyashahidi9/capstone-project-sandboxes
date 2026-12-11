@@ -9,6 +9,8 @@ npm install
 npm run dev      # http://localhost:5173
 ```
 
+`npm ci && npm run build` writes the production build to `dist/`. Building the penguinbox package (`uv build sbx/package`) bundles it, and fails until it exists; `penguinbox dashboard` then serves it with no Node.
+
 | File             | What it does                                                         |
 | ---------------- | -------------------------------------------------------------------- |
 | `src/api.ts`     | Calls the sandbox endpoints (list, pause, resume, delete) and `GET .../turns`, `GET .../events`, `GET .../replay` |

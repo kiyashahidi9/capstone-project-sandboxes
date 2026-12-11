@@ -221,7 +221,6 @@ def test_when_every_port_is_taken_it_names_the_range(saved, monkeypatch, capsys)
         holders.append(holder)
     monkeypatch.setattr(dashboard, "FIRST_PORT", first)
     monkeypatch.setattr(dashboard, "LAST_PORT", last)
-    monkeypatch.setattr(dashboard.bind, "__defaults__", (first, last))
     try:
         code = cli.main(["dashboard"])
     finally:
@@ -237,7 +236,8 @@ def test_the_next_free_port_is_used_and_ctrl_c_stops_everything(saved, monkeypat
     taken.bind(("127.0.0.1", 0))
     taken.listen()
     first = taken.getsockname()[1]
-    monkeypatch.setattr(dashboard.bind, "__defaults__", (first, first + 5))
+    monkeypatch.setattr(dashboard, "FIRST_PORT", first)
+    monkeypatch.setattr(dashboard, "LAST_PORT", first + 5)
     served = []
 
     def serve_until_ctrl_c(self, poll_interval=0.5):
@@ -264,7 +264,8 @@ def test_an_unreachable_host_gives_the_connection_error_and_frees_the_port(monke
     monkeypatch.setattr(dashboard, "built_files", lambda: build)
     monkeypatch.setenv("PATH", str(tmp_path))                       # no gcloud, so no tunnel can open
     port = free_port()
-    monkeypatch.setattr(dashboard.bind, "__defaults__", (port, port))
+    monkeypatch.setattr(dashboard, "FIRST_PORT", port)
+    monkeypatch.setattr(dashboard, "LAST_PORT", port)
 
     code = cli.main(["dashboard"])
 
@@ -272,3 +273,72 @@ def test_an_unreachable_host_gives_the_connection_error_and_frees_the_port(monke
     assert "gcloud isn't installed" in capsys.readouterr().err
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", port))                             # free again
+
+
+## REVIEW FIXES ##
+
+@pytest.mark.parametrize("address", ["0.0.0.0", "::"])
+def test_a_port_held_on_every_address_counts_as_taken(build, address):
+    import socket as sockets
+    family = sockets.AF_INET6 if ":" in address else sockets.AF_INET
+    holder = sockets.socket(family)
+    holder.bind((address, 0))
+    holder.listen()
+    taken = holder.getsockname()[1]
+    try:
+        server = dashboard.bind(build, taken, taken + 3)
+        server.server_close()
+    finally:
+        holder.close()
+
+    assert server.server_port != taken
+
+
+def test_forwards_wait_longer_than_a_pause_can_take():
+    from penguinbox.sandbox import PAUSE_TIMEOUT
+
+    assert dashboard.FORWARD_TIMEOUT.read > PAUSE_TIMEOUT
+    assert dashboard.FORWARD_TIMEOUT.connect <= 10
+
+
+@pytest.mark.parametrize("dropped", [BrokenPipeError(32, "Broken pipe"), ConnectionResetError(54, "reset")])
+def test_a_tab_closed_mid_request_prints_no_traceback(local, capsys, dropped):
+    try:
+        raise dropped                       # what writing the answer raises when the browser has gone
+    except ConnectionError:
+        local.handle_error(None, ("127.0.0.1", 1))
+
+    assert capsys.readouterr().err == ""
+
+
+def test_the_localhost_name_for_this_server_is_accepted_too(local, host):
+    port = local.server_port
+    status, _, _ = request(local, "GET", "/api/sandboxes", headers={"Origin": f"http://localhost:{port}"},
+                           host_header=f"localhost:{port}")
+
+    assert status == 409
+    assert len(host.seen) == 1
+
+
+@pytest.mark.parametrize("site", ["cross-site", "same-site"])
+def test_a_request_the_browser_marks_as_from_another_site_is_refused(local, host, site):
+    status, _, _ = request(local, "GET", "/api/sandboxes", headers={"Sec-Fetch-Site": site})
+
+    assert status == 403
+    assert host.seen == []
+
+
+@pytest.mark.parametrize("site", ["same-origin", "none"])
+def test_a_request_from_the_dashboard_itself_or_typed_in_is_forwarded(local, host, site):
+    status, _, _ = request(local, "GET", "/api/sandboxes", headers={"Sec-Fetch-Site": site})
+
+    assert status == 409
+
+
+@pytest.mark.parametrize("path", ["/", "/assets/app.js", "/api/sandboxes", "/missing"])
+def test_no_response_can_be_framed_or_sniffed(local, path):
+    _, headers, _ = request(local, "GET", path)
+
+    assert headers["X-Frame-Options"] == "DENY"
+    assert headers["Content-Security-Policy"] == "frame-ancestors 'none'"
+    assert headers["X-Content-Type-Options"] == "nosniff"
