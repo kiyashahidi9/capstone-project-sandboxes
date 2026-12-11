@@ -2,7 +2,7 @@
 The `penguinbox` command
 `penguinbox install` sets up the host in your gcloud project; `penguinbox init <name>` makes a folder holding a working agent;
 `penguinbox tunnel` keeps a tunnel to the host open; `penguinbox deploy [folder]` makes an agent folder the host's agent;
-`penguinbox chat` talks to that agent from the terminal
+`penguinbox chat` talks to that agent from the terminal; `penguinbox dev [folder]` runs a folder's agent here against a real sandbox
 """
 
 ## IMPORTS ##
@@ -14,13 +14,14 @@ import os
 import re
 import subprocess
 import sys
+import traceback
 from importlib import resources
 from importlib.metadata import version
 from pathlib import Path
 
 import httpx
 
-from penguinbox import chat, config
+from penguinbox import chat, config, dev
 from penguinbox.connect import HostConnectionError, host_connection, stopping_on_termination
 from penguinbox.sandbox import SandboxError
 from penguinbox.tools import terminal_safe
@@ -66,6 +67,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     install = commands.add_parser("install", help="set up the host in your current gcloud project")
     install.set_defaults(run=run_install)
+
+    dev_command = commands.add_parser("dev", help="run a folder's agent on this computer against a real sandbox")
+    dev_command.add_argument("folder", nargs="?", default=".", help="the agent's folder (default: this one)")
+    dev_command.set_defaults(run=run_dev)
 
     chat_command = commands.add_parser("chat", help="talk to the host's agent from this terminal")
     chat_command.set_defaults(run=run_chat)
@@ -213,14 +218,22 @@ def saved_host_env(saved: dict[str, str]) -> dict[str, str]:
 
 def run_chat(args: argparse.Namespace) -> int:
     """`penguinbox chat`: connects to the saved host (opening a tunnel if needed) and runs the terminal chat with the saved key."""
+    return run_with_host(lambda admin_key, api: chat.run(token=admin_key, api=api))
+
+
+def run_with_host(session) -> int:
+    """
+    Runs session(admin_key, api) connected to the saved host, opening a tunnel if needed; gives the exit code
+    a closed terminal or a kill still ends the session's sandbox, even when the tunnel was already open;
+    errors are one line, not a traceback
+    """
     admin_key = config.load().get("admin_key")
     if not admin_key:
         print("No host is set up on this computer: run `penguinbox install` first.", file=sys.stderr)
         return EXIT_FAILED
     try:
-        # a closed terminal or a kill still destroys the sandbox, even when the tunnel was already open
         with stopping_on_termination(), host_connection() as connection:
-            destroyed = chat.run(token=admin_key, api=connection.api)
+            finished = session(admin_key, connection.api)
     except KeyboardInterrupt:
         print()
         return EXIT_OK
@@ -233,7 +246,30 @@ def run_chat(args: argparse.Namespace) -> int:
     except httpx.HTTPError as error:
         print(f"error: couldn't reach the host ({type(error).__name__})", file=sys.stderr)
         return EXIT_FAILED
-    return EXIT_OK if destroyed else EXIT_FAILED
+    return EXIT_OK if finished else EXIT_FAILED
+
+
+## DEV ##
+
+def run_dev(args: argparse.Namespace) -> int:
+    """`penguinbox dev [folder]`: loads the folder's keys and @agent function, then runs it here against a real sandbox."""
+    folder = Path(args.folder).resolve()
+    if not config.load().get("admin_key"):
+        print("No host is set up on this computer: run `penguinbox install` first.", file=sys.stderr)
+        return EXIT_FAILED
+    if not dev.load_secrets(folder):
+        print(f"warning: {folder.name} has no secrets.env, so model calls will fail until you add your key there.", file=sys.stderr)
+
+    try:
+        handle = dev.load_agent(folder)
+    except dev.SetupError as error:
+        print(error, file=sys.stderr)
+        return EXIT_FAILED
+    except Exception:
+        traceback.print_exc()
+        return EXIT_FAILED
+
+    return run_with_host(lambda admin_key, api: dev.run(handle, token=admin_key, api=api))
 
 
 ## TUNNEL ##

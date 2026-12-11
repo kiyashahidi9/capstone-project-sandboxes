@@ -26,6 +26,15 @@ penguinbox init my-bot
 
 This makes a folder `my-bot` with a working agent: `agent.py` (an OpenAI agent that uses the sandbox's tools), `requirements.txt`, `secrets.env` for your model key, and a `.gitignore` that keeps `secrets.env` out of git. The folder must be new or empty.
 
+## Try it on your machine
+
+```
+cd my-bot
+penguinbox dev
+```
+
+This runs your `@agent` function on your computer against a real sandbox on your host, calling the model with the key in `secrets.env`. Each line you type is one message, and `history` is what it would be once deployed. `/quit` deletes the sandbox. These conversations don't appear in the dashboard, and after editing `agent.py` you need to start `penguinbox dev` again.
+
 ## Deploy your agent
 
 ```

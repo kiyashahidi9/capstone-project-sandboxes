@@ -256,9 +256,15 @@ def on_host() -> bool:
     return bool(os.environ.get("SANDBOX_TOKEN"))
 
 
+# set by `penguinbox dev` to collect the steps a host would store; None everywhere else
+step_sink: Callable[[dict], None] | None = None
+
+
 def record(step: dict) -> None:
-    """Prints one step for the runner to store, on the host only."""
-    if on_host():
+    """Hands one step to `penguinbox dev` when it is collecting them, else prints it for the runner to store, on the host only."""
+    if step_sink is not None:
+        step_sink(step)
+    elif on_host():
         emit(step)
 
 

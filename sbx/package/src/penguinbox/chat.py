@@ -113,12 +113,9 @@ def run(token: str, api: str | None = None) -> bool:
     Starts a sandbox on the host at `api` (resolved as Sandbox does when None), chats until /quit, Ctrl-D or Ctrl-C,
     then destroys it; gives whether the sandbox was destroyed
     """
-    try:
-        sandbox = Sandbox.create(api=api, token=token)
-    except KeyboardInterrupt:
-        print("\nstopped while the sandbox was starting; it may still be running on the host", file=sys.stderr)
+    sandbox = start_sandbox(token, api)
+    if sandbox is None:
         return False
-    print(f"sandbox {sandbox.id} ready")
 
     events: queue.Queue[dict | None] = queue.Queue()
     reader = threading.Thread(target=follow, args=(sandbox, events), name="sandbox-events", daemon=True)
@@ -130,6 +127,17 @@ def run(token: str, api: str | None = None) -> bool:
         destroyed = destroy(sandbox)
         reader.join(timeout=5)
     return destroyed
+
+
+def start_sandbox(token: str, api: str | None) -> Sandbox | None:
+    """Creates a sandbox and says it's ready; None if Ctrl-C stopped it starting, after saying one may be left running."""
+    try:
+        sandbox = Sandbox.create(api=api, token=token)
+    except KeyboardInterrupt:
+        print("\nstopped while the sandbox was starting; it may still be running on the host", file=sys.stderr)
+        return None
+    print(f"sandbox {sandbox.id} ready")
+    return sandbox
 
 
 def chat_until_quit(sandbox: Sandbox, events: queue.Queue[dict | None]) -> None:
