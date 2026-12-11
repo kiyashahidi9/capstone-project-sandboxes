@@ -1,11 +1,14 @@
 import json
 import os
 from collections.abc import Iterator
+from urllib.parse import urlsplit
 
 import httpx
 
 from penguinbox.config import resolve
 from penguinbox.tools import SandboxTools
+
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 # Creating waits for the VM to boot; exec can run up to the sandbox manager's 600 s default.
 CREATE_TIMEOUT = 120
@@ -54,12 +57,17 @@ def _call_api(
         SandboxError: If the API responds with a 4xx or 5xx status.
     """
 
-    res = httpx.request(method, url, timeout=timeout, **kwargs)
+    res = httpx.request(method, url, timeout=timeout, trust_env=follows_proxy_settings(url), **kwargs)
     
     if res.is_error:
         raise SandboxError(res.status_code, _error_detail(res))
     
     return res
+
+
+def follows_proxy_settings(url: str) -> bool:
+    """Whether a request to `url` may go through a proxy from the environment: never to this computer's loopback, where the admin key must not leave."""
+    return urlsplit(url).hostname not in LOOPBACK_HOSTS
 
 
 def _error_detail(res: httpx.Response) -> str:
@@ -360,6 +368,7 @@ class Sandbox:
         timeout = httpx.Timeout(DEFAULT_TIMEOUT, read=None)
         with httpx.stream(
             "GET", url, params={"after": after}, headers=self._headers, timeout=timeout,
+            trust_env=follows_proxy_settings(url),
         ) as res:
             if res.is_error:
                 res.read()

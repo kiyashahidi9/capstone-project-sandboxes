@@ -52,7 +52,7 @@ def test_subscribe_yields_each_event_and_sends_the_last_seq(monkeypatch) -> None
     ])
     seen = {}
 
-    def fake_stream(method, url, params, headers, timeout):
+    def fake_stream(method, url, params, headers, timeout, trust_env=True):
         seen["method"] = method
         seen["url"] = url
         seen["params"] = params

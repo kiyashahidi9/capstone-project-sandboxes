@@ -18,8 +18,12 @@ from importlib import resources
 from importlib.metadata import version
 from pathlib import Path
 
+import httpx
+
 from penguinbox import chat, config
-from penguinbox.connect import HostConnectionError, host_connection
+from penguinbox.connect import HostConnectionError, host_connection, stopping_on_termination
+from penguinbox.sandbox import SandboxError
+from penguinbox.tools import terminal_safe
 
 
 ## CONFIG ##
@@ -214,12 +218,22 @@ def run_chat(args: argparse.Namespace) -> int:
         print("No host is set up on this computer: run `penguinbox install` first.", file=sys.stderr)
         return EXIT_FAILED
     try:
-        with host_connection() as connection:
-            chat.run(token=admin_key, api=connection.api)
+        # a closed terminal or a kill still destroys the sandbox, even when the tunnel was already open
+        with stopping_on_termination(), host_connection() as connection:
+            destroyed = chat.run(token=admin_key, api=connection.api)
+    except KeyboardInterrupt:
+        print()
+        return EXIT_OK
     except HostConnectionError as error:
         print(error, file=sys.stderr)
         return EXIT_FAILED
-    return EXIT_OK
+    except SandboxError as error:
+        print(f"error: {terminal_safe(error.detail)}", file=sys.stderr)
+        return EXIT_FAILED
+    except httpx.HTTPError as error:
+        print(f"error: couldn't reach the host ({type(error).__name__})", file=sys.stderr)
+        return EXIT_FAILED
+    return EXIT_OK if destroyed else EXIT_FAILED
 
 
 ## TUNNEL ##

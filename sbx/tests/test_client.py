@@ -14,6 +14,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+import httpx
 import pytest
 import uvicorn
 
@@ -29,7 +30,9 @@ AGENT = """
 import json, os, sys
 message = sys.stdin.read()
 turns = len([e for e in json.load(open(os.environ["SANDBOX_HISTORY"])) if e["type"] == "user_message"])
-if message == "ask me":
+if message == "escape":
+    print("hi\x1b]52;c;ZXZpbA==\x07 there\u202e")
+elif message == "ask me":
     print(json.dumps({"type": "question", "text": "which port?"}))
 elif message == "break":
     print("oops", file=sys.stderr)
@@ -78,11 +81,12 @@ def api(tmp_path, monkeypatch):
     if not server.started:
         raise RuntimeError("the test API did not start")
 
+    # the repo's client passes no address (it would resolve to the default), so the test API's address stands in for it
     original_create = Sandbox.create.__func__
     monkeypatch.setattr(
         Sandbox,
         "create",
-        classmethod(lambda cls, api=None, token=None: original_create(cls, api=f"http://127.0.0.1:{port}", token=token)),
+        classmethod(lambda cls, api=None, token=None: original_create(cls, api=api or f"http://127.0.0.1:{port}", token=token)),
     )
     try:
         yield port
@@ -174,6 +178,7 @@ def saved_host(api, monkeypatch, tmp_path):
 
 
 def penguinbox_chat(monkeypatch, capsys, lines: list[str]) -> tuple[int, list[str]]:
+    """Runs `penguinbox chat`, typing the given lines; gives its exit code and what it printed."""
     typed = iter(lines)
     monkeypatch.setattr("builtins.input", lambda prompt="": next(typed))
     code = cli.main(["chat"])
@@ -181,12 +186,17 @@ def penguinbox_chat(monkeypatch, capsys, lines: list[str]) -> tuple[int, list[st
 
 
 def test_penguinbox_chat_talks_to_the_saved_host_with_the_saved_key(saved_host, monkeypatch, capsys):
+    addresses = []
+    original_create = Sandbox.create.__func__
+    monkeypatch.setattr(Sandbox, "create", classmethod(lambda cls, api=None, token=None: addresses.append(api) or original_create(cls, api=api, token=token)))
+
     code, printed = penguinbox_chat(monkeypatch, capsys, ["make hello.py", "/quit"])
 
     assert code == 0
     assert printed[0].startswith("sandbox sbx_") and printed[-1].endswith(" destroyed")
     assert printed[1:4] == ["[run] make hello.py", "earlier messages: 0", "done"]
     assert db.list_sandboxes()[0].state == SandboxState.DESTROYED
+    assert addresses == [f"http://127.0.0.1:{saved_host}"]         # the address host_connection checked
 
 
 def test_penguinbox_chat_closes_the_connection_it_opened_when_the_user_quits(saved_host, monkeypatch, capsys):
@@ -228,3 +238,123 @@ def test_penguinbox_chat_shows_why_the_host_cannot_be_reached(tmp_path, monkeypa
 
     assert code != 0
     assert "gcloud isn't installed" in capsys.readouterr().err
+
+
+## REVIEW FIXES ##
+
+def test_terminal_control_codes_from_the_host_are_not_printed(api, monkeypatch, capsys):
+    printed = chat_with(monkeypatch, capsys, ["escape", "/quit"])
+
+    assert printed[1] == "hi]52;c;ZXZpbA== there"
+    assert not any("\x1b" in line or "\x07" in line or "\u202e" in line for line in printed)
+
+
+def test_the_chat_never_sends_the_key_through_a_proxy(api, monkeypatch, capsys):
+    proxy = socket.socket()
+    proxy.bind(("127.0.0.1", 0))
+    proxy.listen()
+    proxy.settimeout(0.1)
+    monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{proxy.getsockname()[1]}")
+    monkeypatch.setenv("ALL_PROXY", f"http://127.0.0.1:{proxy.getsockname()[1]}")
+    try:
+        printed = chat_with(monkeypatch, capsys, ["make hello.py", "/quit"])
+        with pytest.raises(socket.timeout):
+            proxy.accept()                       # nothing ever connected to the proxy
+    finally:
+        proxy.close()
+
+    assert printed[1:4] == ["[run] make hello.py", "earlier messages: 0", "done"]
+
+
+def test_a_lost_connection_ends_the_turn_instead_of_hanging(monkeypatch, capsys):
+    from penguinbox import chat as package_chat
+    monkeypatch.setattr(package_chat, "RECONNECT_SECONDS", 0.01)
+    monkeypatch.setattr(package_chat, "RECONNECT_FOR", 0.1)
+    tries = []
+
+    class Unreachable:
+        def subscribe(self, after):
+            tries.append(after)
+            raise httpx.ConnectError("connection refused")
+
+    events = __import__("queue").Queue()
+    package_chat.follow(Unreachable(), events)
+    package_chat.wait_for_turn(events)
+
+    assert "error: lost the connection to the host" in capsys.readouterr().out
+    assert 2 <= len(tries) <= 20                # it paused between tries rather than spinning
+
+
+def test_a_message_the_host_cannot_be_reached_for_is_shown_and_the_chat_goes_on(api, monkeypatch, capsys):
+    original_send = Sandbox.send_message
+    failures = iter([httpx.ConnectError("connection refused")])
+
+    def send_once_unreachable(self, text):
+        failure = next(failures, None)
+        if failure:
+            raise failure
+        return original_send(self, text)
+
+    monkeypatch.setattr(Sandbox, "send_message", send_once_unreachable)
+    printed = chat_with(monkeypatch, capsys, ["first", "second", "/quit"])
+
+    assert printed[1] == "error: couldn't reach the host (ConnectError)"
+    assert printed[2:5] == ["[run] second", "earlier messages: 0", "done"]
+
+
+def test_a_destroy_that_fails_is_reported_and_penguinbox_chat_exits_non_zero(saved_host, monkeypatch, capsys):
+    def refuse(self):
+        raise SandboxError(502, "the sandbox manager is unreachable")
+
+    monkeypatch.setattr(Sandbox, "destroy", refuse)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "/quit")
+    code = cli.main(["chat"])
+
+    assert code != 0
+    assert "couldn't destroy sandbox" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("failure, message", [
+    (SandboxError(503, "no sandboxes available"), "error: no sandboxes available"),
+    (httpx.ConnectError("refused"), "couldn't reach the host"),
+])
+def test_a_sandbox_that_cannot_be_created_is_one_line_not_a_traceback(saved_host, monkeypatch, capsys, failure, message):
+    def fail(cls, api=None, token=None):
+        raise failure
+
+    monkeypatch.setattr(Sandbox, "create", classmethod(fail))
+    code = cli.main(["chat"])
+
+    assert code != 0
+    assert message in capsys.readouterr().err
+
+
+def test_ctrl_c_while_the_sandbox_starts_exits_cleanly_and_says_one_may_be_left(saved_host, monkeypatch, capsys):
+    def interrupted(cls, api=None, token=None):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Sandbox, "create", classmethod(interrupted))
+    code = cli.main(["chat"])
+
+    assert "may still be running" in capsys.readouterr().err
+    assert code != 0                             # the sandbox may be left, so not a clean quit
+
+
+@pytest.mark.parametrize("ending", [__import__("signal").SIGHUP, __import__("signal").SIGTERM])
+def test_closing_the_terminal_destroys_the_sandbox_even_through_an_existing_tunnel(api, tmp_path, ending):
+    home = tmp_path / "home"
+    path = home / ".config" / "penguinbox" / "config.toml"
+    path.parent.mkdir(parents=True)
+    path.write_text(f'api = "http://127.0.0.1:{api}"\nadmin_key = "test-admin-key"\nvm = "v"\nzone = "z"\nproject = "p"\n')
+    env = {key: value for key, value in os.environ.items() if not key.startswith("SANDBOX_")}
+    env["HOME"] = str(home)
+    process = subprocess.Popen([str(Path(sys.executable).parent / "penguinbox"), "chat"], env=env,
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        assert process.stdout.readline().endswith(" ready\n")
+    finally:
+        process.send_signal(ending)
+        process.wait(timeout=15)
+
+    assert process.returncode == 128 + ending
+    assert db.list_sandboxes()[0].state == SandboxState.DESTROYED
