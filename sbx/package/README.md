@@ -37,7 +37,7 @@ print(sandbox.exec("python /root/hello.py")["stdout"])
 sandbox.destroy()
 ```
 
-`Sandbox.create()` finds your host by itself, because `penguinbox install` saved its address and admin key. The address is `http://localhost:8000`, reached through an SSH tunnel to the host: run `penguinbox tunnel` in another terminal and leave it open while your code runs. The `penguinbox` commands that talk to the host open and close a tunnel themselves. To use another host, pass `api=` and `token=`, or set `SANDBOX_API` and `SANDBOX_ADMIN_KEY`. A saved admin key is only sent to the saved address.
+`Sandbox.create()` finds your host by itself, because `penguinbox install` saved its address and admin key. The address is `http://127.0.0.1:8000`, reached through an SSH tunnel to the host: run `penguinbox tunnel` in another terminal and leave it open while your code runs. To use another host, pass `api=` and `token=`, or set `SANDBOX_API` and `SANDBOX_ADMIN_KEY`. A saved admin key is only sent to the saved address.
 
 | Call | What it does |
 |---|---|

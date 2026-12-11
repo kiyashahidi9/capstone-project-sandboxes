@@ -41,7 +41,7 @@ def token_of(sandbox: Sandbox) -> str | None:
 def test_nothing_set_gives_the_default_address_and_no_token(home):
     sandbox = Sandbox("sbx1")
 
-    assert (sandbox.api, token_of(sandbox)) == ("http://localhost:8000", None)
+    assert (sandbox.api, token_of(sandbox)) == ("http://127.0.0.1:8000", None)
 
 
 def test_the_config_file_comes_before_the_default(home):
@@ -135,7 +135,7 @@ def test_a_config_that_does_not_parse_or_has_wrong_types_counts_as_absent(home, 
 
     sandbox = Sandbox("sbx1")
 
-    assert (sandbox.api, token_of(sandbox)) == ("http://localhost:8000", None)
+    assert (sandbox.api, token_of(sandbox)) == ("http://127.0.0.1:8000", None)
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read any file")
@@ -145,7 +145,7 @@ def test_an_unreadable_config_counts_as_absent(home):
 
     sandbox = Sandbox("sbx1")
 
-    assert (sandbox.api, token_of(sandbox)) == ("http://localhost:8000", None)
+    assert (sandbox.api, token_of(sandbox)) == ("http://127.0.0.1:8000", None)
 
 
 ## WRITING ##

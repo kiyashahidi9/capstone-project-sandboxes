@@ -15,7 +15,7 @@ from pathlib import Path
 
 ## CONFIG ##
 
-DEFAULT_API = "http://localhost:8000"
+DEFAULT_API = "http://127.0.0.1:8000"   # the IPv4 loopback, where penguinbox tunnel listens; "localhost" could reach ::1
 FIELDS = ("api", "admin_key", "vm", "zone", "project")
 
 
@@ -39,7 +39,7 @@ def load() -> dict[str, str]:
 def resolve(api: str | None, token: str | None) -> tuple[str, str | None]:
     """
     The API address and token, reading the config file at most once
-    address: the argument, then SANDBOX_API, then the config file, then localhost:8000
+    address: the argument, then SANDBOX_API, then the config file, then 127.0.0.1:8000
     token: the argument, then SANDBOX_TOKEN, then SANDBOX_ADMIN_KEY, then the config file's admin key, else none;
     the saved admin key goes only to an address that didn't come from an argument or SANDBOX_API, so it never reaches another host
     """

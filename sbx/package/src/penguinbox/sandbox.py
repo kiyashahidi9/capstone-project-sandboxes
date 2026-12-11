@@ -124,7 +124,7 @@ class Sandbox:
             id: The id of an existing sandbox, e.g. "sbx1".
             api: The base URL of the sandbox API. Without it: `$SANDBOX_API`,
                 then `api` in ~/.config/penguinbox/config.toml, then
-                http://localhost:8000.
+                http://127.0.0.1:8000.
             token: Sent as `Authorization: Bearer <token>` on every request.
                 Without it: `$SANDBOX_TOKEN`, then `$SANDBOX_ADMIN_KEY`, then
                 `admin_key` in the config file, then no token. The saved

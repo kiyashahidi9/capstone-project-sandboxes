@@ -46,7 +46,14 @@ class Unauthenticated(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-HTTPServer(("127.0.0.1", port), Unauthenticated).serve_forever()
+server = HTTPServer(("127.0.0.1", port), Unauthenticated)
+if mode == "brief":                     # answers for a moment, then the connection drops
+    import threading
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    time.sleep(1.5)
+    print("Connection to sbx-node-1 closed by remote host.", file=sys.stderr, flush=True)
+    os._exit(255)
+server.serve_forever()
 '''
 
 
@@ -65,7 +72,7 @@ def host(tmp_path, monkeypatch):
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(config, "config_file", lambda: home / ".config" / "penguinbox" / "config.toml")
-    config.save({"api": f"http://localhost:{port}", "admin_key": "k", "vm": "sbx-node-1", "zone": "us-east1-b", "project": "proj"})
+    config.save({"api": f"http://127.0.0.1:{port}", "admin_key": "k", "vm": "sbx-node-1", "zone": "us-east1-b", "project": "proj"})
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -81,7 +88,7 @@ def host(tmp_path, monkeypatch):
 
     host = type("Host", (), {})()
     host.port, host.tmp = port, tmp_path
-    host.api = f"http://localhost:{port}"
+    host.api = f"http://127.0.0.1:{port}"
     yield host
     for pid in started_tunnels(host):
         if alive(pid):           # no tunnel outlives a test, even a failed one
@@ -154,7 +161,7 @@ def test_a_free_port_gets_a_tunnel_to_the_saved_vm(host):
 
     [command] = (host.tmp / "gcloud.log").read_text().splitlines()
     assert command.startswith("compute ssh sbx@sbx-node-1 --zone=us-east1-b --project=proj")
-    assert command.endswith(f"-N -L {host.port}:localhost:8000")
+    assert command.endswith(f"-- -o ExitOnForwardFailure=yes -N -L 127.0.0.1:{host.port}:localhost:8000")
 
 
 def test_a_tunnel_that_never_answers_is_stopped_with_its_output_and_a_hint(host, monkeypatch):
@@ -164,6 +171,7 @@ def test_a_tunnel_that_never_answers_is_stopped_with_its_output_and_a_hint(host,
         with connect.host_connection():
             pass
 
+    assert "didn't start answering within 3 seconds" in str(failure.value)
     assert "still connecting..." in str(failure.value)
     assert "gcloud compute ssh sbx@sbx-node-1" in str(failure.value)
     [pid] = started_tunnels(host)
@@ -207,6 +215,96 @@ def test_a_port_taken_by_something_that_is_not_http_is_refused(host):
         listener.close()
 
 
+def test_gcloud_that_exits_at_once_is_reported_as_exiting_not_as_a_timeout(host, monkeypatch):
+    monkeypatch.setenv("FAKE_TUNNEL", "exit")
+
+    with pytest.raises(connect.HostConnectionError) as failure:
+        with connect.host_connection():
+            pass
+
+    assert "gcloud exited (code 1)" in str(failure.value) and "within" not in str(failure.value)
+    assert "could not reach the VM" in str(failure.value)
+
+
+def test_a_port_that_accepts_but_never_answers_is_reported_as_possibly_an_old_tunnel(host):
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", host.port))
+    listener.listen()
+    threading.Thread(target=lambda: listener.accept()[0].close(), daemon=True).start()
+    try:
+        with pytest.raises(connect.HostConnectionError, match="old penguinbox tunnel"):
+            with connect.host_connection():
+                pass
+    finally:
+        listener.close()
+
+
+def test_proxy_settings_do_not_affect_the_check_of_the_local_port(host, monkeypatch):
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:9")
+
+    with connect.host_connection() as connection:
+        assert connection.started
+
+
+def test_an_old_config_saying_localhost_still_uses_the_ipv4_loopback(host):
+    saved = config.load()
+    config.save({**saved, "api": f"http://localhost:{host.port}"})
+
+    with connect.host_connection() as connection:
+        assert connection.api == host.api
+
+    [command] = (host.tmp / "gcloud.log").read_text().splitlines()
+    assert f"-L 127.0.0.1:{host.port}:localhost:8000" in command
+
+
+## ONLY THIS USER'S LISTENER GETS THE KEY ##
+
+def test_an_api_answering_on_the_port_from_another_user_is_refused(host, monkeypatch):
+    monkeypatch.setattr(connect, "owned_by_me", lambda port: False)
+    server = serve(host.port, 401)
+    try:
+        with pytest.raises(connect.HostConnectionError, match="isn't running as you"):
+            with connect.host_connection():
+                pass
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_an_impostor_answering_before_the_tunnel_is_refused_and_the_tunnel_stopped(host, monkeypatch):
+    monkeypatch.setattr(connect, "owned_by_me", lambda port: False)
+
+    with pytest.raises(connect.HostConnectionError, match="isn't running as you"):
+        with connect.host_connection():
+            pass
+
+    [pid] = started_tunnels(host)
+    assert not alive(pid)
+
+
+def test_lsof_finds_this_users_listener_and_not_a_free_port(host):
+    assert connect.owned_by_me(host.port) is False
+    server = serve(host.port, 401)
+    try:
+        assert connect.owned_by_me(host.port) is True
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_without_lsof_an_existing_listener_is_not_trusted(host, monkeypatch):
+    server = serve(host.port, 401)
+    monkeypatch.setenv("PATH", str(host.tmp / "bin"))      # the fake gcloud only: no lsof
+    try:
+        with pytest.raises(connect.HostConnectionError, match="lsof"):
+            with connect.host_connection():
+                pass
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 ## A STARTED TUNNEL IS ALWAYS STOPPED ##
 
 @pytest.mark.parametrize("ending", [None, RuntimeError, KeyboardInterrupt])
@@ -219,6 +317,17 @@ def test_a_started_tunnel_is_stopped_however_the_command_ends(host, ending):
     [pid] = started_tunnels(host)
     assert not alive(pid)
     assert port_is_free(host.port)
+
+
+def test_a_tunnel_that_closes_by_itself_is_reported_with_gclouds_output(host, monkeypatch):
+    monkeypatch.setenv("FAKE_TUNNEL", "brief")
+
+    with pytest.raises(connect.HostConnectionError) as failure:
+        with connect.host_connection() as connection:
+            connection.wait()
+
+    assert "closed by itself" in str(failure.value)
+    assert "closed by remote host" in str(failure.value)
 
 
 class _nothing:
@@ -249,6 +358,21 @@ def test_penguinbox_tunnel_keeps_the_tunnel_open_until_ctrl_c(host):
 
     assert process.returncode == 0, process.stderr.read()
     assert "Sandbox.create()" in rest and "Tunnel closed." in rest
+    [pid] = started_tunnels(host)
+    assert not alive(pid)
+    assert port_is_free(host.port)
+
+
+@pytest.mark.parametrize("ending", [signal.SIGTERM, signal.SIGHUP])
+def test_penguinbox_tunnel_stops_the_tunnel_when_it_is_terminated_or_its_terminal_closes(host, ending):
+    process = tunnel_command()
+    try:
+        assert host.api in process.stdout.readline()
+    finally:
+        process.send_signal(ending)
+        process.wait(timeout=15)
+
+    assert process.returncode == 128 + ending
     [pid] = started_tunnels(host)
     assert not alive(pid)
     assert port_is_free(host.port)

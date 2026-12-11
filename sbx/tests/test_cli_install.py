@@ -82,7 +82,7 @@ def test_a_first_install_saves_the_new_key_and_the_hosts_settings(tmp_path):
     path = config_path(tmp_path)
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert tomllib.loads(path.read_text()) == {
-        "api": "http://localhost:8000", "admin_key": vm_admin_key(tmp_path),
+        "api": "http://127.0.0.1:8000", "admin_key": vm_admin_key(tmp_path),
         "vm": "sbx-node-1", "zone": "us-east1-b", "project": "proj",
     }
     assert "penguinbox init my-bot" in result.stdout.splitlines()[-1]
