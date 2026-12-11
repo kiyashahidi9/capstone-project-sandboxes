@@ -10,7 +10,7 @@
 #
 # Steps:
 #   1. User sbx-agent: the agent runs as it, never as root
-#   2. /opt/agents: the example agent and the guardrail check, owned by root, readable by sbx-agent
+#   2. /opt/agents: the example agent, owned by root, readable by sbx-agent
 #      (+ the client's folder in /opt/agents/<name>)
 #   3. /opt/agents/.venv on the system python3, with openai and penguinbox (the SDK)
 #      (the repo's .venv uses uv's Python under /home, which the locked-down agent can't see)
@@ -150,7 +150,6 @@ install -d -o root -g "$AGENT_USER" -m 0750 "$AGENTS_DIR"
 install -o root -g "$AGENT_USER" -m 0640 \
   "$SBX_DIR/examples/agent/agent.py" \
   "$SBX_DIR/examples/agent/tools.py" \
-  "$SBX_DIR/tests/guardrail_agent.py" \
   "$AGENTS_DIR/"
 if [[ -n $AGENT_SRC ]]; then
   install_client_agent

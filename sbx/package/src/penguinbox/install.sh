@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
 # install.sh - set up a sandbox host in your own Google Cloud project (Build Plan 6a)
 #
-# Runs on YOUR computer, unlike the scripts in sbx/scripts/, which run on the host. From a clone, sbx/scripts/install.sh runs this file.
-# Log in and pick your project first, then:   sbx/scripts/install.sh
-# `penguinbox install` runs this same script with --tag v<package version>, so the VM gets that release instead.
-# To install your own agent instead of the example:   sbx/scripts/install.sh --agent ~/my-bot [--cmd "python -m mybot"]
-#   Put its provider keys in ~/my-bot/secrets.env (docs/agent_contract.md); the agent itself never reads them.
-# To replace keys later, without reinstalling or restarting anything:
-#   sbx/scripts/install.sh --update-secrets ~/my-bot   (your agent: copies its secrets.env again)
-#   sbx/scripts/install.sh --update-secrets            (the example agent: asks for its OpenAI key again)
+# Runs on YOUR computer, unlike the scripts in sbx/scripts/, which run on the host.
+# The penguinbox CLI runs it: `penguinbox install` with --tag v<package version>, so the VM gets that release,
+# and `penguinbox deploy` with --tag, --agent <folder> and --cmd "<command>" to install your agent.
+#   Your agent's provider keys go in <folder>/secrets.env (docs/agent_contract.md); the agent itself never reads them.
+# Run by hand with --update-secrets [<folder>], it replaces keys without reinstalling or restarting anything.
 # Safe to rerun: every step skips what already exists.
 #
 # The VM gets the commit your copy of the repo is on, so push it first; uncommitted changes aren't installed.

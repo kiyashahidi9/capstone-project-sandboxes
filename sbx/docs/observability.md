@@ -61,8 +61,3 @@ Replay rebuilds what the model was sent at each step, from events alone. It neve
 | `paused` | A pause stopped it; not a failure |
 | `incomplete` | No end recorded and not working. Shouldn't happen |
 
-## Tests
-
-`uv run pytest tests/test_observability.py tests/test_replay.py tests/test_agent_state.py tests/test_runner.py`
-
-`test_replay.py` runs the real example agent through the runner with a fake model that logs what it receives, and checks replay rebuilds exactly that at every step.

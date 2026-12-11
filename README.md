@@ -1,45 +1,39 @@
-# Persistent Sandboxes
+# penguinbox
 
-Persistent Firecracker microVM sandboxes for long-running coding agents, hosted on your own GCP project, with a dashboard to manage sandboxes and see what each agent did, why a turn failed, and what the model was sent at each step. All code lives in `sbx/`.
+Persistent sandboxes for AI agents, on a VM in your own Google Cloud project. Each sandbox is a small Firecracker VM where an agent can install packages, run commands and edit files. It keeps its files between messages and pauses itself when nobody is using it. A dashboard shows every sandbox, each turn's steps, and what the model was sent at each step. All code lives in `sbx/`: the host's server, and the `penguinbox` package and command line in `sbx/package/`.
 
-## 1. Set up the host (on your computer, at the repo root)
+## Install the command line
 
-Install the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install), push your branch (the VM pulls it), then:
+Until penguinbox is on PyPI, build it from this repo. Building needs [Node.js](https://nodejs.org/) 18+ for the dashboard; using it doesn't.
+
+```bash
+cd sbx/dashboard && npm ci && npm run build && cd ../..
+pip install ./sbx/package
+```
+
+## Set up your host
+
+Install the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install), then:
 
 ```bash
 gcloud auth login
 gcloud config set project <your-project-id>   # billing must be on
-sbx/scripts/install.sh                        # or: --agent ~/my-bot --cmd "python -m mybot"
+penguinbox install
 ```
 
-It asks for the example agent's OpenAI key and takes ~15–20 min. The key lands in a root-only `secrets.env` on the VM; the agent never sees it, because its model calls go through the API's key proxy. Your own agent can use OpenAI or Anthropic: put its keys in `secrets.env` in its folder ([agent_contract.md](sbx/docs/agent_contract.md#your-keys)), and replace them later with `install.sh --update-secrets`. **Save the `SANDBOX_ADMIN_KEY` it prints** — it's shown once. Safe to rerun.
+The VM installs the git tag for the package's version (`v0.1.0`), so that tag must be on GitHub. Setup takes about 15–20 minutes and is safe to rerun. Your admin key is saved in `~/.config/penguinbox/config.toml`, readable only by you.
 
-## 2. Connect and chat (from `sbx/`)
+## Build, try and deploy an agent
 
 ```bash
-cp ../.env.example ../.env    # set SANDBOX_ADMIN_KEY
-uv sync
-gcloud compute ssh sbx@sbx-node-1 --zone=us-east1-b -- -N -L 8000:localhost:8000   # terminal 2
-uv run python -m client.client
+penguinbox init my-bot        # then put your OpenAI key in my-bot/secrets.env
+cd my-bot
+penguinbox dev                # run it on your computer against a real sandbox
+penguinbox deploy             # make it the agent on your host
+penguinbox chat               # talk to it
+penguinbox dashboard          # see every sandbox, turn and step
 ```
 
-Type a task at `>`. Sandboxes pause after ~30s idle and resume on your next message. `/quit` destroys the sandbox. To bring your own agent, see [agent_contract.md](sbx/docs/agent_contract.md).
+Model keys stay in `secrets.env`. The agent on the host never sees them, because its model calls go through the host's key proxy. To bring an agent you already have, see [agent_contract.md](sbx/docs/agent_contract.md).
 
-## 3. Open the dashboard (from `sbx/dashboard/`)
-
-Needs [Node.js](https://nodejs.org/) 18+, the SSH tunnel from step 2, and `SANDBOX_ADMIN_KEY` in the repo-root `.env`.
-
-```bash
-npm install
-npm run dev      # open http://localhost:5173
-```
-
-See every sandbox and pause, resume or delete it. Click a sandbox ID to see its turns, each turn's **Timeline** (messages, LLM calls, tools, failures) and **Replay** (what the model was sent at each step). Restart `npm run dev` after changing `.env`; the admin key stays in the dev server and never reaches the browser. Details: [observability.md](sbx/docs/observability.md).
-
-## 4. Run the tests (from `sbx/`, no VM needed)
-
-```bash
-uv run pytest
-```
-
-Stop/start the VM with `gcloud compute instances stop|start sbx-node-1 --zone=us-east1-b`; sandboxes come back paused. API logs: `sudo journalctl -u sbx-api -f` on the VM.
+Stop or start the VM with `gcloud compute instances stop|start sbx-node-1 --zone=us-east1-b`; sandboxes come back paused. API logs: `sudo journalctl -u sbx-api -f` on the VM.

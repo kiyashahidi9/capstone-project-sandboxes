@@ -1,6 +1,6 @@
 """
 The terminal chat: create a sandbox, send each typed line to the host's agent, show its events, destroy the sandbox on exit
-`penguinbox chat` and the repo's client/client.py both run this, so there is one copy of the chat behavior
+`penguinbox chat` runs this
 """
 
 ## IMPORTS ##

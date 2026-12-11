@@ -26,7 +26,7 @@ HTTP_BAD_GATEWAY = 502
 FORWARDED_HEADERS = ("content-type", "accept", "anthropic-version", "anthropic-beta", "openai-beta")
 DEFAULT_CONTENT_TYPE = "application/json"
 UPSTREAM_TIMEOUT = httpx.Timeout(connect=10.0, read=600.0, write=60.0, pool=10.0)   # model answers can be slow
-UPDATE_HINT = "add it to secrets.env in your agent folder, then run install.sh --update-secrets"
+UPDATE_HINT = "add it to secrets.env in your agent folder, then run `penguinbox deploy` again"
 
 
 # ---------------------------------------------------------------------------

@@ -1,8 +1,7 @@
-# Ignore everything at the top level except sbx, .githooks, .env.example, README.md, and this file
+# Ignore everything at the top level except sbx, .env.example, README.md, and this file
 /*
 !/sbx/
 !/.gitignore
-!/.githooks/
 !/.env.example
 !/README.md
 
@@ -17,3 +16,14 @@ __pycache__
 
 # Performance tooling for the case study, kept locally only
 /sbx/perf/
+
+# Development and test files, kept locally only (not part of penguinbox)
+/sbx/tests/
+/sbx/scripts/check_guardrails.sh
+/sbx/scripts/test_check_sandbox_subscription.py
+/sbx/scripts/try_agent.sh
+/sbx/scripts/install.sh
+/sbx/examples/agent/replay_sample.py
+/sbx/db/seed.sql
+/sbx/client/
+/sbx/dashboard/eslint.config.js

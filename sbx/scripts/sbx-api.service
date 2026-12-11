@@ -1,5 +1,5 @@
 # sbx-api.service - runs the sandbox API at boot and after a crash (Build Plan 6a)
-# Installed by scripts/install.sh to /etc/systemd/system/. Paths are fixed: every install uses the sbx user.
+# Installed by the host installer (penguinbox install) to /etc/systemd/system/. Paths are fixed: every install uses the sbx user.
 # Runs as root: it starts Firecracker, sets up networks and calls systemd-run.
 
 [Unit]

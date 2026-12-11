@@ -1,7 +1,7 @@
 """
 The provider keys a client keeps in their agent folder's secrets.env
 setup_agents.sh makes the file root only, so the agent itself can't read it; only the API's key proxy does
-read fresh on every call, so a key replaced with install.sh --update-secrets works on the next model call
+read fresh on every call, so a key replaced with `penguinbox deploy` works on the next model call
 """
 
 from __future__ import annotations

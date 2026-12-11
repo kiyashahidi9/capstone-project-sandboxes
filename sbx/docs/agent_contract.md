@@ -31,11 +31,11 @@ Your agent never holds a provider key. Model calls go through the API's **key pr
    OPENAI_API_KEY=sk-...
    ANTHROPIC_API_KEY=sk-ant-...
    ```
-   Only the providers you use. `install.sh --agent` copies it to the VM as a root-only file; your agent can't read it.
+   Only the providers you use. `penguinbox deploy` copies it to the VM as a root-only file; your agent can't read it.
 2. **Use the official SDK with no key or address in your code.** `OpenAI()` and `Anthropic()` read the two variables above, so they already talk to the proxy with the turn token. If you build the client yourself, pass `base_url` and `api_key` from those variables.
 3. **Keep keys out of everywhere else:** not in `--cmd`, not in other files in the folder, and not in a `.env` (files named `.env*` aren't uploaded). Add `secrets.env` to your `.gitignore`.
 4. **Use a key made for this project, with a spend limit** set at your provider.
-5. **To replace a key**, edit `secrets.env` and run `sbx/scripts/install.sh --update-secrets ~/my-bot`. Nothing restarts; the next model call uses it. For the example agent, run `install.sh --update-secrets` with no folder and it asks for the OpenAI key again.
+5. **To replace a key**, edit `secrets.env` and run `penguinbox deploy` again. Deploying restarts the host's API, which cuts off a turn in progress.
 
 What the proxy lets through:
 
