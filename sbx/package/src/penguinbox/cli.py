@@ -1,6 +1,7 @@
 """
 The `penguinbox` command
-`penguinbox install` sets up the host in your gcloud project; `penguinbox init <name>` makes a folder holding a working agent
+`penguinbox install` sets up the host in your gcloud project; `penguinbox init <name>` makes a folder holding a working agent;
+`penguinbox tunnel` keeps a tunnel to the host open
 """
 
 ## IMPORTS ##
@@ -16,6 +17,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 from penguinbox import config
+from penguinbox.connect import HostConnectionError, host_connection
 
 
 ## CONFIG ##
@@ -53,6 +55,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     install = commands.add_parser("install", help="set up the host in your current gcloud project")
     install.set_defaults(run=run_install)
+
+    tunnel = commands.add_parser("tunnel", help="keep a tunnel to the host open until Ctrl-C")
+    tunnel.set_defaults(run=run_tunnel)
 
     init = commands.add_parser("init", help="create a folder holding a working agent")
     init.add_argument("name", type=folder_name, help="the folder to create")
@@ -113,6 +118,28 @@ def failure_text(error: Exception) -> str:
     if isinstance(error, OSError) and error.strerror:
         return f"{error.strerror}: {error.filename}" if error.filename else error.strerror
     return str(error)
+
+
+## TUNNEL ##
+
+def run_tunnel(args: argparse.Namespace) -> int:
+    """`penguinbox tunnel`: opens a tunnel to the host and keeps it open until Ctrl-C; does nothing if the API already answers."""
+    try:
+        with host_connection() as connection:
+            if not connection.started:
+                print(f"The host's API already answers at {connection.api}, so no second tunnel is needed.")
+                return EXIT_OK
+            print(f"Tunnel open: the host's API is at {connection.api}", flush=True)
+            print("Use it from your own code with   from penguinbox import Sandbox; Sandbox.create()")
+            print("Press Ctrl-C to close the tunnel.", flush=True)
+            connection.wait()
+    except KeyboardInterrupt:
+        print("\nTunnel closed.")
+        return EXIT_OK
+    except HostConnectionError as error:
+        print(error, file=sys.stderr)
+        return EXIT_FAILED
+    return EXIT_OK
 
 
 ## INIT ##
