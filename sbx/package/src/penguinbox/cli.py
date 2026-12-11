@@ -46,6 +46,7 @@ DEFAULT_ZONE = "us-east1-b"
 VM_USER = "sbx"
 HOST_ENV_FILE = "/home/sbx/capstone-project-sandboxes/.env"
 DEFAULT_AGENT_COMMAND = "python agent.py"
+NO_HOST = "No host is set up on this computer: run `penguinbox install` first."
 # setup_agents.sh's rules for an agent, checked here too so a bad folder or command fails before the install, not after;
 # the folder name also goes unquoted into a remote sudo command, so this rule keeps it from running anything
 AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -185,7 +186,7 @@ def warn_if_no_secrets(folder: Path) -> bool:
 def deploy_problem(saved: dict[str, str], folder: Path, command: str | None) -> str | None:
     """Why the folder can't be deployed (no saved host, no folder, nothing to start), or None if it can."""
     if not saved.get("api"):
-        return "No host is set up on this computer: run `penguinbox install` first."
+        return NO_HOST
     if not folder.is_dir():
         return f"{folder} isn't a folder, so there's nothing to deploy."
     if not AGENT_NAME.fullmatch(folder.name):
@@ -221,7 +222,7 @@ def run_chat(args: argparse.Namespace) -> int:
     return run_with_host(lambda admin_key, api: chat.run(token=admin_key, api=api))
 
 
-def run_with_host(session) -> int:
+def run_with_host(session, tunnel_env: dict[str, str] | None = None) -> int:
     """
     Runs session(admin_key, api) connected to the saved host, opening a tunnel if needed; gives the exit code
     a closed terminal or a kill still ends the session's sandbox, even when the tunnel was already open;
@@ -229,10 +230,10 @@ def run_with_host(session) -> int:
     """
     admin_key = config.load().get("admin_key")
     if not admin_key:
-        print("No host is set up on this computer: run `penguinbox install` first.", file=sys.stderr)
+        print(NO_HOST, file=sys.stderr)
         return EXIT_FAILED
     try:
-        with stopping_on_termination(), host_connection() as connection:
+        with stopping_on_termination(), host_connection(tunnel_env) as connection:
             finished = session(admin_key, connection.api)
     except KeyboardInterrupt:
         print()
@@ -255,8 +256,13 @@ def run_dev(args: argparse.Namespace) -> int:
     """`penguinbox dev [folder]`: loads the folder's keys and @agent function, then runs it here against a real sandbox."""
     folder = Path(args.folder).resolve()
     if not config.load().get("admin_key"):
-        print("No host is set up on this computer: run `penguinbox install` first.", file=sys.stderr)
+        print(NO_HOST, file=sys.stderr)
         return EXIT_FAILED
+    if not (folder / dev.AGENT_FILE).is_file():
+        print(f"{folder} has no {dev.AGENT_FILE}: run `penguinbox dev` in a folder from `penguinbox init`, or pass the folder.", file=sys.stderr)
+        return EXIT_FAILED
+
+    environment_without_secrets = dict(os.environ)       # for the tunnel: secrets.env values never leave this process
     if not dev.load_secrets(folder):
         print(f"warning: {folder.name} has no secrets.env, so model calls will fail until you add your key there.", file=sys.stderr)
 
@@ -266,10 +272,10 @@ def run_dev(args: argparse.Namespace) -> int:
         print(error, file=sys.stderr)
         return EXIT_FAILED
     except Exception:
-        traceback.print_exc()
+        print(terminal_safe(traceback.format_exc()), file=sys.stderr, end="")
         return EXIT_FAILED
 
-    return run_with_host(lambda admin_key, api: dev.run(handle, token=admin_key, api=api))
+    return run_with_host(lambda admin_key, api: dev.run(handle, token=admin_key, api=api), tunnel_env=environment_without_secrets)
 
 
 ## TUNNEL ##

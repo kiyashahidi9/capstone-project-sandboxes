@@ -204,8 +204,8 @@ def test_penguinbox_chat_closes_the_connection_it_opened_when_the_user_quits(sav
     exits = []
 
     @contextlib.contextmanager
-    def watched():
-        with real_connection() as connection:
+    def watched(tunnel_env=None):
+        with real_connection(tunnel_env) as connection:
             yield connection
         exits.append(db.list_sandboxes()[0].state)
 

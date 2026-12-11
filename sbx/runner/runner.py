@@ -23,13 +23,13 @@ import locks
 import host_manager
 from api import auth, db, observability
 from api.models import EventType, FailureCause, SandboxState, TurnState
+from penguinbox.events import MAX_TEXT_CHARS, line_event  # noqa: F401  (MAX_TEXT_CHARS: tests read it here)
 
 
 ## CONFIG ##
 
 DEFAULT_TURN_TIMEOUT = 1800       # seconds; override with AGENT_TURN_TIMEOUT in .env
 STDERR_LINES_KEPT = 50            # how much of stderr a failed turn saves
-MAX_TEXT_CHARS = 64_000          # longer text in an event is cut, so one huge output can't bloat state.db
 AGENT_SANDBOX_API = "http://127.0.0.1:8000"   # where the agent reaches the API, given as SANDBOX_API
 # the agent gets no secrets: provider keys stay in its root-only secrets.env and the API's key proxy adds them
 
@@ -370,61 +370,12 @@ def keep_lines(stream, tail: collections.deque[str]) -> None:
         tail.append(line.rstrip("\r\n"))
 
 
-# A JSON line with one of these types is that step. The data is the object without "type".
-RECORDED_STEPS: dict[str, EventType] = {
-    "llm_request": EventType.LLM_REQUEST,
-    "llm_response": EventType.LLM_RESPONSE,
-    "tool_started": EventType.TOOL_STARTED,
-    "tool_completed": EventType.TOOL_COMPLETED,
-}
-
-
 def record_line(sandbox_id: str, line: str) -> None:
-    """
-    Saves one line the agent printed
-    a blank line is skipped
-    a JSON object with "type": "question" is a question
-    a JSON object with "type": "agent_output" is one output event, even when its text has many lines
-    a JSON object with a recorded step type is that event
-    anything else is plain output, one event per line
-    """
-    if not line.strip():
-        return
-
-    try:
-        parsed = json.loads(line)
-    except ValueError:
-        parsed = None
-
-    if isinstance(parsed, dict) and parsed.get("type") == "question":
-        db.append_event(sandbox_id, EventType.QUESTION, {"text": capped(str(parsed.get("text", "")))})
-        return
-
-    if isinstance(parsed, dict) and parsed.get("type") == "agent_output":
-        text = str(parsed.get("text", ""))
-        if text.strip():
-            db.append_event(sandbox_id, EventType.AGENT_OUTPUT, {"text": capped(text)})
-        return
-
-    step: EventType | None = RECORDED_STEPS.get(parsed.get("type")) if isinstance(parsed, dict) else None
-    if isinstance(parsed, dict) and step is not None:
-        data: dict = {key: value for key, value in parsed.items() if key != "type"}
-        db.append_event(sandbox_id, step, capped(data))
-        return
-
-    db.append_event(sandbox_id, EventType.AGENT_OUTPUT, {"text": capped(line)})
-
-
-def capped(value):
-    """Cuts every string longer than MAX_TEXT_CHARS, inside dicts and lists too, and says how much was cut."""
-    if isinstance(value, str) and len(value) > MAX_TEXT_CHARS:
-        cut = len(value) - MAX_TEXT_CHARS
-        return value[:MAX_TEXT_CHARS] + f"\n[truncated {cut} characters]"
-    if isinstance(value, dict):
-        return {key: capped(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [capped(item) for item in value]
-    return value
+    """Saves one line the agent printed, with the contract's rules (penguinbox.events.line_event, which `penguinbox dev` uses too)."""
+    stored = line_event(line)
+    if stored is not None:
+        kind, data = stored
+        db.append_event(sandbox_id, EventType(kind), data)
 
 
 def record_end(sandbox_id: str, turn: Turn, exit_code: int, stderr_tail: str) -> None:

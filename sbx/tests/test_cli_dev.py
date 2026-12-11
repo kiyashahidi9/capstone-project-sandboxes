@@ -40,6 +40,14 @@ def handle(message, history, sandbox):
         raise ValueError("boom")
     if message == "key":
         return KEY_AT_IMPORT
+    if message == "exit":
+        import sys
+        sys.exit("bad config")
+    if message == "escape":
+        print("x\x1b[2Jy")
+        return None
+    if message == "escape-raise":
+        raise ValueError("bad \x1b]52;c;ZXZpbA==\x07 reply")
     if message == "print":
         print("working on it")              # on the host, printed lines are agent_output, so part of the reply
         return "hi"
@@ -111,7 +119,8 @@ def host(monkeypatch):
     state = type("State", (), {"closed": False, "sandbox": FakeSandbox(), "created_with": None})()
 
     @contextlib.contextmanager
-    def connection():
+    def connection(tunnel_env=None):
+        state.tunnel_env = tunnel_env
         yield Connection("http://127.0.0.1:8000", started=True)
         state.closed = True
 
@@ -247,12 +256,12 @@ def test_quitting_destroys_the_sandbox_and_closes_the_connection(host, tmp_path,
 
 ## THE SAME HISTORY AS ON THE HOST ##
 
-def run_on_host(tmp_path, monkeypatch, messages: list[str]) -> list[list[dict]]:
-    """Runs the tools agent through the real runner for each message; gives the history it got on each turn."""
+def run_on_host(tmp_path, monkeypatch, messages: list[str], source: str = TOOLS_AGENT) -> list[list[dict]]:
+    """Runs an agent through the real runner for each message; gives the history it got on each turn."""
     log = tmp_path / "host_history.jsonl"
     script = tmp_path / "host-agent" / "agent.py"
     script.parent.mkdir()
-    script.write_text(SANDBOX_PATCH + TOOLS_AGENT.format(log=str(log)))
+    script.write_text(SANDBOX_PATCH + source.format(log=str(log)))
     monkeypatch.setenv("SBX_DB", str(tmp_path / "state.db"))
     monkeypatch.setenv("AGENT_ISOLATION", "none")
     monkeypatch.setenv("AGENT_CMD", shlex.join([sys.executable, str(script)]))
@@ -287,3 +296,125 @@ def test_history_after_tool_calls_is_what_the_host_would_give(host, tmp_path, mo
     out = capsys.readouterr().out
     assert "[write] /root/hello.py" in out and "thinking about it" in out          # echo lines still print
     assert '"type"' not in out                                                      # no JSON step lines
+
+
+## REVIEW FIXES ##
+
+# an agent that prints its own contract lines, as agent_contract.md tells non-OpenAI agents to; a huge tool result and \r line ends
+PRINTING_AGENT = r"""
+import json
+from penguinbox import agent
+
+LOG = {log!r}
+
+
+@agent
+def handle(message, history, sandbox):
+    with open(LOG, "a", encoding="utf-8") as file:
+        file.write(json.dumps(history) + "\n")
+    if message == "plain":
+        print("a\r\nb\rc")
+        return None
+    call = {{"tool_call_id": "c1", "name": "run_command", "arguments": {{"cmd": "cat big.log"}}}}
+    print(json.dumps({{"type": "llm_response", "tool_calls": [call]}}))
+    print(json.dumps({{"type": "tool_started", **call}}))
+    print(json.dumps({{"type": "tool_completed", "tool_call_id": "c1", "result": "x" * 70000}}))
+    print(json.dumps({{"type": "llm_response", "text": "line1\nline2"}}))
+    print(json.dumps({{"type": "agent_output", "text": "line1\nline2"}}))
+    return None
+"""
+
+
+def test_history_for_an_agent_printing_its_own_steps_is_what_the_host_would_give(host, tmp_path, monkeypatch, capsys):
+    messages = ["steps", "plain", "again"]
+    on_host = run_on_host(tmp_path, monkeypatch, messages, source=PRINTING_AGENT)
+    dev_log = tmp_path / "dev_history.jsonl"
+
+    code = dev(monkeypatch, agent_folder(tmp_path, source=PRINTING_AGENT.format(log=str(dev_log))), [*messages, "/quit"])
+
+    in_dev = [json.loads(line) for line in dev_log.read_text().splitlines()]
+    assert code == 0
+    assert in_dev == on_host
+    tool_message = in_dev[1][2]
+    assert tool_message["role"] == "tool" and tool_message["content"].endswith("[truncated 6000 characters]")
+    assert in_dev[2][-1] == {"role": "assistant", "content": "a\nb\nc"}
+
+
+def test_sys_exit_in_handle_fails_the_turn_not_the_session(host, tmp_path, monkeypatch, capsys):
+    code = dev(monkeypatch, agent_folder(tmp_path), ["exit", "text", "history", "/quit"])
+
+    out, err = capsys.readouterr()
+    assert code == 0
+    assert "SystemExit: bad config" in err
+    assert json.loads(out.splitlines()[2]) == [
+        {"role": "user", "content": "exit"},
+        {"role": "user", "content": "text"}, {"role": "assistant", "content": "hello"},
+    ]
+
+
+def test_printed_text_and_tracebacks_are_shown_without_control_codes_but_kept_in_history(host, tmp_path, monkeypatch, capsys):
+    code = dev(monkeypatch, agent_folder(tmp_path), ["escape", "escape-raise", "history", "/quit"])
+
+    out, err = capsys.readouterr()
+    assert code == 0
+    assert "\x1b" not in out and "\x1b" not in err and "\x07" not in err
+    assert "x[2Jy" in out.splitlines() and "ValueError: bad ]52;c;ZXZpbA== reply" in err
+    assert {"role": "assistant", "content": "x\x1b[2Jy"} in json.loads(out.splitlines()[-2])
+
+
+def test_secrets_env_values_are_not_given_to_the_tunnel(host, tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    dev(monkeypatch, agent_folder(tmp_path), ["/quit"])
+
+    assert host.tunnel_env is not None and "OPENAI_API_KEY" not in host.tunnel_env
+    assert os.environ["OPENAI_API_KEY"] == "sk-from-secrets"
+
+
+SECRETS_ENV = (
+    "﻿FIRST=sk-one\n"
+    "export SECOND=sk-two\n"
+    "THIRD=sk-three  # my key\n"
+    'FOURTH="sk four" # quoted, then a comment\n'
+    "FIFTH='sk-five'\n"
+    "SIXTH = sk-six\n"
+    "# OPENAI_API_KEY=commented-out\n"
+)
+
+
+def test_secrets_env_is_read_as_python_dotenv_reads_it_on_the_host(tmp_path):
+    from dotenv import dotenv_values
+    from penguinbox import dev as dev_module
+
+    folder = tmp_path / "bot"
+    folder.mkdir()
+    (folder / "secrets.env").write_text(SECRETS_ENV, encoding="utf-8")
+    names = ("FIRST", "SECOND", "THIRD", "FOURTH", "FIFTH", "SIXTH", "OPENAI_API_KEY")
+    for name in names:
+        os.environ.pop(name, None)
+
+    dev_module.load_secrets(folder)
+
+    on_host = dotenv_values(folder / "secrets.env", encoding="utf-8-sig")
+    assert {name: os.environ.get(name) for name in names} == {name: on_host.get(name) for name in names}
+
+
+def test_an_agent_decorated_in_another_module_is_refused(host, tmp_path, monkeypatch, capsys):
+    folder = agent_folder(tmp_path, source="from mybot_helper import handle\n")
+    (folder / "mybot_helper.py").write_text("from penguinbox import agent\n@agent\ndef handle(m, h, s):\n    return 'x'\n")
+
+    code = dev(monkeypatch, folder, ["/quit"])
+
+    assert code != 0
+    assert "mybot_helper" in capsys.readouterr().err
+
+
+def test_a_folder_without_agent_py_or_secrets_says_only_what_is_missing_first(host, tmp_path, monkeypatch, capsys):
+    folder = agent_folder(tmp_path, secrets=None)
+    (folder / "agent.py").unlink()
+
+    code = dev(monkeypatch, folder, ["/quit"])
+
+    err = capsys.readouterr().err
+    assert code != 0
+    assert "has no agent.py" in err and "secrets.env" not in err

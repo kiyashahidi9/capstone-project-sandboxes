@@ -30,8 +30,8 @@ OFF_HOST = (
 
 Handler = Callable[[str, list, Sandbox], object]
 
-# every function @agent marked in an imported file, oldest first; `penguinbox dev` finds the agent here
-registered: list[Handler] = []
+# every function @agent marked in an imported file, with the module that applied it, oldest first; `penguinbox dev` finds the agent here
+registered: list[tuple[str, Handler]] = []
 
 
 ## ASK ##
@@ -62,9 +62,10 @@ def agent(handle: Handler) -> Handler:
     imported, it returns `handle` unchanged and notes it in `registered`
     """
     # the module that applies @agent, not handle.__module__: a decorator underneath may wrap handle elsewhere
-    if sys._getframe(1).f_globals.get("__name__") == "__main__":
+    applied_in = sys._getframe(1).f_globals.get("__name__")
+    if applied_in == "__main__":
         sys.exit(run_turn(handle))
-    registered.append(handle)
+    registered.append((applied_in, handle))
     return handle
 
 

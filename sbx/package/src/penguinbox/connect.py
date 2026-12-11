@@ -70,8 +70,11 @@ class Connection:
 ## CONNECTING ##
 
 @contextlib.contextmanager
-def host_connection() -> Iterator[Connection]:
-    """The host's API for the length of the `with` block, opening a tunnel when needed and always closing one it opened."""
+def host_connection(tunnel_env: dict[str, str] | None = None) -> Iterator[Connection]:
+    """
+    The host's API for the length of the `with` block, opening a tunnel when needed and always closing one it opened
+    `tunnel_env` is the environment for the tunnel's process (default: this one's)
+    """
     saved = config.load()
     if not saved.get("api"):
         raise HostConnectionError("No host is set up on this computer: run `penguinbox install` first.")
@@ -87,7 +90,7 @@ def host_connection() -> Iterator[Connection]:
         raise HostConnectionError(port_in_use(port, state))
 
     with tempfile.TemporaryFile(mode="w+") as output, stopping_on_termination():
-        tunnel = start_tunnel(saved, port, output)
+        tunnel = start_tunnel(saved, port, output, tunnel_env)
         try:
             wait_until_answering(api, port, tunnel, output, saved)
             yield Connection(api, started=True, tunnel=tunnel, output=output)
@@ -140,14 +143,14 @@ def owned_by_me(port: int) -> bool:
 
 ## THE TUNNEL ##
 
-def start_tunnel(saved: dict[str, str], port: int, output: IO[str]) -> subprocess.Popen:
+def start_tunnel(saved: dict[str, str], port: int, output: IO[str], env: dict[str, str] | None = None) -> subprocess.Popen:
     """Starts gcloud forwarding the loopback `port` to the API on the saved VM, its output going to `output`."""
     # ExitOnForwardFailure: if another program took the port first, ssh quits instead of running without the forward
     forward = ["-o", "ExitOnForwardFailure=yes", "-N", "-L", f"{LOOPBACK}:{port}:localhost:{HOST_API_PORT}"]
     try:
         # its own session, so Ctrl-C reaches only this command, which then stops the tunnel itself
         return subprocess.Popen(ssh_command(saved) + ["--", *forward], stdin=subprocess.DEVNULL, stdout=output,
-                                stderr=subprocess.STDOUT, start_new_session=True)
+                                stderr=subprocess.STDOUT, start_new_session=True, env=env)
     except FileNotFoundError:
         raise HostConnectionError("gcloud isn't installed, so no tunnel to the host can be opened: https://cloud.google.com/sdk/docs/install") from None
 
