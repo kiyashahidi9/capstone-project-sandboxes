@@ -1,7 +1,7 @@
 from openai import OpenAI
 from penguinbox import agent
 
-client = OpenAI()   # no key here: penguinbox provides it
+client = OpenAI()   # no key in code: it comes from secrets.env (see the agent contract)
 
 SYSTEM = "You are a coding agent. Use the tools to do the work in the sandbox."
 
