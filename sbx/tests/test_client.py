@@ -1,14 +1,18 @@
 """
 The thin chat app end to end: client -> SDK -> API -> runner -> fake agent -> events -> client
-only the VM is faked
+only the VM is faked; the chat itself lives in penguinbox.chat, run by the repo's client and by `penguinbox chat` (task 0009)
 """
 
+import contextlib
+import os
 import shlex
 import socket
+import subprocess
 import sys
 import threading
 import time
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 import uvicorn
@@ -18,7 +22,7 @@ from api import db
 from api.main import app
 from api.models import SandboxState
 from client import client as chat
-from penguinbox import Sandbox
+from penguinbox import Sandbox, SandboxError, cli, config
 
 
 AGENT = """
@@ -78,10 +82,10 @@ def api(tmp_path, monkeypatch):
     monkeypatch.setattr(
         Sandbox,
         "create",
-        classmethod(lambda cls, token=None: original_create(cls, api=f"http://127.0.0.1:{port}", token=token)),
+        classmethod(lambda cls, api=None, token=None: original_create(cls, api=f"http://127.0.0.1:{port}", token=token)),
     )
     try:
-        yield
+        yield port
     finally:
         server.should_exit = True
         thread.join(timeout=5)
@@ -132,3 +136,95 @@ def test_ctrl_c_still_destroys_the_sandbox(api, monkeypatch, capsys):
     chat.main()
 
     assert db.list_sandboxes()[0].state == SandboxState.DESTROYED
+
+
+def test_a_message_the_host_refuses_shows_the_error_and_the_chat_goes_on(api, monkeypatch, capsys):
+    original_send = Sandbox.send_message
+    refusals = iter([SandboxError(409, "a turn is already running")])
+
+    def send_once_refused(self, text):
+        refusal = next(refusals, None)
+        if refusal:
+            raise refusal
+        return original_send(self, text)
+
+    monkeypatch.setattr(Sandbox, "send_message", send_once_refused)
+    printed = chat_with(monkeypatch, capsys, ["first", "second", "/quit"])
+
+    assert printed[1:5] == ["error: a turn is already running", "[run] second", "earlier messages: 0", "done"]
+
+
+def test_ctrl_d_destroys_the_sandbox(api, monkeypatch, capsys):
+    def end_of_input(prompt=""):
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", end_of_input)
+    chat.main()
+
+    assert db.list_sandboxes()[0].state == SandboxState.DESTROYED
+
+
+## PENGUINBOX CHAT ##
+
+@pytest.fixture
+def saved_host(api, monkeypatch, tmp_path):
+    """A saved config pointing at the test API, as `penguinbox install` would leave it."""
+    config.save({"api": f"http://127.0.0.1:{api}", "admin_key": "test-admin-key", "vm": "v", "zone": "z", "project": "p"})
+    return api
+
+
+def penguinbox_chat(monkeypatch, capsys, lines: list[str]) -> tuple[int, list[str]]:
+    typed = iter(lines)
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(typed))
+    code = cli.main(["chat"])
+    return code, capsys.readouterr().out.splitlines()
+
+
+def test_penguinbox_chat_talks_to_the_saved_host_with_the_saved_key(saved_host, monkeypatch, capsys):
+    code, printed = penguinbox_chat(monkeypatch, capsys, ["make hello.py", "/quit"])
+
+    assert code == 0
+    assert printed[0].startswith("sandbox sbx_") and printed[-1].endswith(" destroyed")
+    assert printed[1:4] == ["[run] make hello.py", "earlier messages: 0", "done"]
+    assert db.list_sandboxes()[0].state == SandboxState.DESTROYED
+
+
+def test_penguinbox_chat_closes_the_connection_it_opened_when_the_user_quits(saved_host, monkeypatch, capsys):
+    real_connection = cli.host_connection
+    exits = []
+
+    @contextlib.contextmanager
+    def watched():
+        with real_connection() as connection:
+            yield connection
+        exits.append(db.list_sandboxes()[0].state)
+
+    monkeypatch.setattr(cli, "host_connection", watched)
+    code, _ = penguinbox_chat(monkeypatch, capsys, ["/quit"])
+
+    assert code == 0
+    assert exits == [SandboxState.DESTROYED]          # the sandbox is gone before the connection closes
+
+
+def test_penguinbox_chat_without_a_saved_host_says_to_install_first(tmp_path):
+    env = {key: value for key, value in os.environ.items() if not key.startswith("SANDBOX_")}
+    env["HOME"] = str(tmp_path)
+
+    result = subprocess.run([str(Path(sys.executable).parent / "penguinbox"), "chat"], env=env, input="",
+                            capture_output=True, text=True, timeout=30)
+
+    assert result.returncode != 0
+    assert "penguinbox install" in result.stderr
+
+
+def test_penguinbox_chat_shows_why_the_host_cannot_be_reached(tmp_path, monkeypatch, capsys):
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        free = probe.getsockname()[1]
+    config.save({"api": f"http://127.0.0.1:{free}", "admin_key": "k", "vm": "v", "zone": "z", "project": "p"})
+    monkeypatch.setenv("PATH", str(tmp_path))         # no gcloud, so no tunnel can be opened
+
+    code = cli.main(["chat"])
+
+    assert code != 0
+    assert "gcloud isn't installed" in capsys.readouterr().err

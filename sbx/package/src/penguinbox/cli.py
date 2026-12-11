@@ -1,7 +1,8 @@
 """
 The `penguinbox` command
 `penguinbox install` sets up the host in your gcloud project; `penguinbox init <name>` makes a folder holding a working agent;
-`penguinbox tunnel` keeps a tunnel to the host open; `penguinbox deploy [folder]` makes an agent folder the host's agent
+`penguinbox tunnel` keeps a tunnel to the host open; `penguinbox deploy [folder]` makes an agent folder the host's agent;
+`penguinbox chat` talks to that agent from the terminal
 """
 
 ## IMPORTS ##
@@ -17,7 +18,7 @@ from importlib import resources
 from importlib.metadata import version
 from pathlib import Path
 
-from penguinbox import config
+from penguinbox import chat, config
 from penguinbox.connect import HostConnectionError, host_connection
 
 
@@ -61,6 +62,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     install = commands.add_parser("install", help="set up the host in your current gcloud project")
     install.set_defaults(run=run_install)
+
+    chat_command = commands.add_parser("chat", help="talk to the host's agent from this terminal")
+    chat_command.set_defaults(run=run_chat)
 
     tunnel = commands.add_parser("tunnel", help="keep a tunnel to the host open until Ctrl-C")
     tunnel.set_defaults(run=run_tunnel)
@@ -199,6 +203,23 @@ def saved_host_env(saved: dict[str, str]) -> dict[str, str]:
     names = {"vm": "VM_NAME", "zone": "ZONE", "project": "CLOUDSDK_CORE_PROJECT"}
     env.update({variable: saved[field] for field, variable in names.items() if saved.get(field)})
     return env
+
+
+## CHAT ##
+
+def run_chat(args: argparse.Namespace) -> int:
+    """`penguinbox chat`: connects to the saved host (opening a tunnel if needed) and runs the terminal chat with the saved key."""
+    admin_key = config.load().get("admin_key")
+    if not admin_key:
+        print("No host is set up on this computer: run `penguinbox install` first.", file=sys.stderr)
+        return EXIT_FAILED
+    try:
+        with host_connection() as connection:
+            chat.run(token=admin_key, api=connection.api)
+    except HostConnectionError as error:
+        print(error, file=sys.stderr)
+        return EXIT_FAILED
+    return EXIT_OK
 
 
 ## TUNNEL ##
