@@ -1,0 +1,61 @@
+# Publishes the penguinbox package to PyPI when a version tag (v*) is pushed.
+# PyPI trusts this workflow directly (trusted publishing), so no token is stored anywhere.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # the host installs the tag matching the package version, so they must agree
+      - name: Check the tag matches the package version
+        run: |
+          version=$(python3 -c "import tomllib; print(tomllib.load(open('sbx/package/pyproject.toml', 'rb'))['project']['version'])")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME doesn't match the package version $version"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sbx/dashboard/package-lock.json
+
+      - name: Build the dashboard
+        working-directory: sbx/dashboard
+        run: npm ci && npm run build
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Build the package
+        run: uv build --out-dir dist sbx/package
+
+      - name: Check the wheel installs and runs
+        run: |
+          python3 -m venv /tmp/check
+          /tmp/check/bin/pip install dist/*.whl
+          /tmp/check/bin/penguinbox --help
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi          # must match the environment name on PyPI's trusted publisher
+    permissions:
+      id-token: write          # lets PyPI verify this workflow instead of a token
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

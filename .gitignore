@@ -1,6 +1,7 @@
-# Ignore everything at the top level except sbx, .env.example, README.md, and this file
+# Ignore everything at the top level except sbx, .github, .env.example, README.md, and this file
 /*
 !/sbx/
+!/.github/
 !/.gitignore
 !/.env.example
 !/README.md
