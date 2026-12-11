@@ -50,7 +50,6 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
-    environment: pypi          # must match the environment name on PyPI's trusted publisher
     permissions:
       id-token: write          # lets PyPI verify this workflow instead of a token
     steps:
