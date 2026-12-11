@@ -19,3 +19,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/penguinbox"]
+
+# hatch_build.py: the dashboard's production build goes into the package
+[tool.hatch.build.hooks.custom]

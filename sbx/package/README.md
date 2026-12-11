@@ -52,6 +52,14 @@ penguinbox chat
 
 This starts a new sandbox and sends each line you type to your agent, showing its output as it works. `/quit`, Ctrl-D or Ctrl-C deletes the sandbox. If no tunnel to the host is open, it opens one and closes it when you quit.
 
+## See what your agent did
+
+```
+penguinbox dashboard
+```
+
+This opens the dashboard in your browser: every sandbox, each turn's timeline of messages, model calls and tool steps, and a replay of what the model was sent at each step. It runs on your computer at `http://127.0.0.1:5173` and adds your admin key to its requests to the host, so the key never reaches the browser. Ctrl-C stops it.
+
 ## Use
 
 ```python

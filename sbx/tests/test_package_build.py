@@ -16,10 +16,26 @@ SETUP_AGENTS = SBX_DIR / "scripts" / "setup_agents.sh"
 pytestmark = pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv to build and install")
 
 
+DASHBOARD_FILES = {"index.html": "<!doctype html><title>penguinbox</title>", "assets/app.js": "console.log('hi')"}
+
+
+def package_copy(root: Path, dashboard: bool = True) -> Path:
+    """The package next to a stand-in dashboard build (or none), laid out as in the repo, so a build doesn't depend on npm."""
+    package = root / "sbx" / "package"
+    shutil.copytree(PACKAGE_DIR, package, ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", "dist"))
+    if dashboard:
+        for name, text in DASHBOARD_FILES.items():
+            path = root / "sbx" / "dashboard" / "dist" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+    return package
+
+
 @pytest.fixture(scope="module")
 def dist(tmp_path_factory) -> Path:
     out = tmp_path_factory.mktemp("dist")
-    subprocess.run(["uv", "build", "--quiet", "--out-dir", str(out), str(PACKAGE_DIR)], check=True)
+    package = package_copy(tmp_path_factory.mktemp("repo"))
+    subprocess.run(["uv", "build", "--quiet", "--out-dir", str(out), str(package)], check=True)
     return out
 
 
@@ -102,3 +118,40 @@ def test_rerunning_setup_on_an_older_host_removes_the_old_sdk_wheel_before_insta
     install = next(i for i, line in enumerate(lines) if "pip install" in line and '"$SBX_DIR/package"' in line)
     assert uninstall < install
     assert not any("pip install" in line and "persistent-sandboxes" in line for line in lines)
+
+
+## THE DASHBOARD IN THE PACKAGE ##
+
+def test_the_wheel_and_the_sdist_carry_the_dashboards_build(dist, wheel):
+    import tarfile
+
+    with zipfile.ZipFile(wheel) as archive:
+        names = set(archive.namelist())
+    with tarfile.open(next(dist.glob("penguinbox-0.1.0.tar.gz"))) as archive:
+        in_sdist = {name.split("/", 1)[1] for name in archive.getnames()}
+
+    for name in DASHBOARD_FILES:
+        assert f"penguinbox/dashboard_build/{name}" in names
+        assert f"src/penguinbox/dashboard_build/{name}" in in_sdist
+
+
+def test_the_installed_package_finds_its_dashboard(wheel, tmp_path):
+    venv = tmp_path / "venv"
+    subprocess.run(["uv", "venv", "--quiet", "--python", sys.executable, str(venv)], check=True)
+    subprocess.run(["uv", "pip", "install", "--quiet", "--python", str(venv / "bin" / "python"), str(wheel)], check=True)
+
+    script = "from penguinbox import dashboard; print((dashboard.built_files() / 'index.html').read_text())"
+    result = subprocess.run([str(venv / "bin" / "python"), "-I", "-c", script], cwd=tmp_path, capture_output=True, text=True)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == DASHBOARD_FILES["index.html"]
+
+
+def test_building_without_the_dashboards_build_fails_saying_how_to_build_it(tmp_path):
+    package = package_copy(tmp_path, dashboard=False)
+
+    result = subprocess.run(["uv", "build", "--out-dir", str(tmp_path / "out"), str(package)],
+                            capture_output=True, text=True)
+
+    assert result.returncode != 0
+    assert "npm run build" in result.stdout + result.stderr

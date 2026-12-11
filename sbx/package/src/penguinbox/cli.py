@@ -2,7 +2,8 @@
 The `penguinbox` command
 `penguinbox install` sets up the host in your gcloud project; `penguinbox init <name>` makes a folder holding a working agent;
 `penguinbox tunnel` keeps a tunnel to the host open; `penguinbox deploy [folder]` makes an agent folder the host's agent;
-`penguinbox chat` talks to that agent from the terminal; `penguinbox dev [folder]` runs a folder's agent here against a real sandbox
+`penguinbox chat` talks to that agent from the terminal; `penguinbox dev [folder]` runs a folder's agent here against a real sandbox;
+`penguinbox dashboard` serves the dashboard from this package
 """
 
 ## IMPORTS ##
@@ -21,7 +22,7 @@ from pathlib import Path
 
 import httpx
 
-from penguinbox import chat, config, dev
+from penguinbox import chat, config, dashboard, dev
 from penguinbox.connect import HostConnectionError, host_connection, stopping_on_termination
 from penguinbox.sandbox import SandboxError
 from penguinbox.tools import terminal_safe
@@ -68,6 +69,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     install = commands.add_parser("install", help="set up the host in your current gcloud project")
     install.set_defaults(run=run_install)
+
+    dashboard_command = commands.add_parser("dashboard", help="open the dashboard: sandboxes, turns, timelines and replays")
+    dashboard_command.set_defaults(run=run_dashboard)
 
     dev_command = commands.add_parser("dev", help="run a folder's agent on this computer against a real sandbox")
     dev_command.add_argument("folder", nargs="?", default=".", help="the agent's folder (default: this one)")
@@ -248,6 +252,29 @@ def run_with_host(session, tunnel_env: dict[str, str] | None = None) -> int:
         print(f"error: couldn't reach the host ({type(error).__name__})", file=sys.stderr)
         return EXIT_FAILED
     return EXIT_OK if finished else EXIT_FAILED
+
+
+## DASHBOARD ##
+
+def run_dashboard(args: argparse.Namespace) -> int:
+    """`penguinbox dashboard`: serves the packaged dashboard on 127.0.0.1, forwarding /api to the saved host, until Ctrl-C."""
+    if not config.load().get("admin_key"):
+        print(NO_HOST, file=sys.stderr)
+        return EXIT_FAILED
+    root = dashboard.built_files()
+    if root is None:
+        print("This penguinbox build has no dashboard.", file=sys.stderr)
+        return EXIT_FAILED
+    try:
+        server = dashboard.bind(root)
+    except dashboard.DashboardError as error:
+        print(error, file=sys.stderr)
+        return EXIT_FAILED
+
+    try:
+        return run_with_host(lambda admin_key, api: dashboard.serve(server, api, admin_key))
+    finally:
+        server.server_close()           # also when the host couldn't be reached
 
 
 ## DEV ##
