@@ -21,7 +21,7 @@ gcloud config set project <your-project-id>   # billing must be on
 penguinbox install
 ```
 
-The VM installs the git tag for the package's version (`v0.1.0`), so that tag must be on GitHub. Setup takes about 15–20 minutes and is safe to rerun. Your admin key is saved in `~/.config/penguinbox/config.toml`, readable only by you.
+The VM installs the git tag for the package's version (`v0.1.1`), so that tag must be on GitHub. Setup takes about 15–20 minutes and is safe to rerun. Your admin key is saved in `~/.config/penguinbox/config.toml`, readable only by you.
 
 ## Build, try and deploy an agent
 

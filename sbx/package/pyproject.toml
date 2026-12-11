@@ -1,6 +1,6 @@
 [project]
 name = "penguinbox"
-version = "0.1.0"
+version = "0.1.1"
 description = "Persistent sandboxes for AI agents, running in your own Google Cloud project"
 readme = "README.md"
 license = "MIT"
